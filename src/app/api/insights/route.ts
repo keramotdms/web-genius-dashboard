@@ -43,20 +43,25 @@ Days into month covered by data: ${data.daily.length}`;
     // The AI chain (Gemini direct → OpenRouter fallback) must ALWAYS fit
     // inside the function window: per-attempt 20s, total deadline 52s, and a
     // total failure degrades to the deterministic insights below — the button
-    // returns fast and never times out.
+    // returns fast and never times out. If the data load already ate most of
+    // the window, skip the AI chain entirely: a 9s crumb attempt can never
+    // finish (Gemini needs 10–20s), so spend the time on the fallback instead.
+    const AI_DEADLINE = startedAt + 52_000;
     let aiError = "";
-    if (aiConfigured()) {
+    if (aiConfigured() && AI_DEADLINE - Date.now() >= 15_000) {
       try {
         const text = await geminiText(
           "You are a sharp, encouraging sales analyst. You output only the requested bullet lines.",
           summary,
-          { temperature: 0.4, maxOutputTokens: 800, timeoutMs: 20_000, deadlineMs: startedAt + 52_000 },
+          { temperature: 0.4, maxOutputTokens: 800, timeoutMs: 20_000, deadlineMs: AI_DEADLINE },
         );
         return NextResponse.json({ ok: true, insights: text, mode: "ai" });
       } catch (e) {
         aiError = (e as Error).message.slice(0, 300);
         console.error("AI insights failed, using rule-based fallback:", e);
       }
+    } else if (aiConfigured()) {
+      aiError = `AI skipped — data load took ${((Date.now() - startedAt) / 1000).toFixed(1)}s of the 52s AI budget`;
     }
     // No API key or AI call failed — deterministic insights so the
     // button always returns something useful. aiError surfaces WHY the AI

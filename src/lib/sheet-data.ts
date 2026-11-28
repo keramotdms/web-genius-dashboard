@@ -421,7 +421,13 @@ function parseInstructions(ws: XLSX.WorkSheet | null): InstructionSection[] {
 
 async function readWorkbook(): Promise<{ wb: XLSX.WorkBook; source: string }> {
   try {
-    const res = await fetch(GOOGLE_URL, { cache: "no-store", redirect: "follow" });
+    // Hard 25s cap: a slow/hung sheet download must not eat the caller's
+    // whole function window (insights gives its AI chain what's left).
+    const res = await fetch(GOOGLE_URL, {
+      cache: "no-store",
+      redirect: "follow",
+      signal: AbortSignal.timeout(25_000),
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const buf = await res.arrayBuffer();
     if (buf.byteLength < 1000) throw new Error("Suspiciously small response");
