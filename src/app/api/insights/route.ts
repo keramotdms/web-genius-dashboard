@@ -7,6 +7,10 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 export async function POST() {
+  // Anchor the whole AI budget at request start: every attempt (Gemini direct
+  // AND the OpenRouter fallback) is clamped against this deadline, so the
+  // response always lands well inside Vercel's 60s function window.
+  const startedAt = Date.now();
   try {
     const data = await loadDashboardData();
     const k = data.kpis;
@@ -36,21 +40,29 @@ Source split: ${sourceSplit}
 Top members: ${topMembers.map((m) => `${m.name} $${m.achievement} (${m.orders} orders, ${m.queries} queries, ${m.converted} converted)`).join("; ") || "none yet"}
 Days into month covered by data: ${data.daily.length}`;
 
+    // The AI chain (Gemini direct → OpenRouter fallback) must ALWAYS fit
+    // inside the function window: per-attempt 20s, total deadline 52s, and a
+    // total failure degrades to the deterministic insights below — the button
+    // returns fast and never times out.
+    let aiError = "";
     if (aiConfigured()) {
       try {
         const text = await geminiText(
           "You are a sharp, encouraging sales analyst. You output only the requested bullet lines.",
           summary,
-          { temperature: 0.4, maxOutputTokens: 800, timeoutMs: 45_000 },
+          { temperature: 0.4, maxOutputTokens: 800, timeoutMs: 20_000, deadlineMs: startedAt + 52_000 },
         );
         return NextResponse.json({ ok: true, insights: text, mode: "ai" });
       } catch (e) {
-        console.error("Gemini insights failed, using rule-based fallback:", e);
+        aiError = (e as Error).message.slice(0, 300);
+        console.error("AI insights failed, using rule-based fallback:", e);
       }
     }
-    // No API key or Gemini call failed — deterministic insights so the
-    // button always returns something useful.
-    return NextResponse.json({ ok: true, insights: ruleBasedInsights(data), mode: "stats" });
+    // No API key or AI call failed — deterministic insights so the
+    // button always returns something useful. aiError surfaces WHY the AI
+    // path failed (region block / daily cap / provider outage) for diagnosis
+    // without ever exposing key material.
+    return NextResponse.json({ ok: true, insights: ruleBasedInsights(data), mode: "stats", aiError: aiError || undefined });
   } catch (e) {
     console.error("POST /api/insights failed:", e);
     return NextResponse.json({ ok: false, error: "AI insights are unavailable right now. Please try again." }, { status: 502 });
