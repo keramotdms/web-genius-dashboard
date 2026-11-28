@@ -410,7 +410,8 @@ function parseInstructions(ws: XLSX.WorkSheet | null): InstructionSection[] {
         cur = { section: "General", items: [] };
         sections.push(cur);
       }
-      cur.items.push({ title: a, link: f, note: k || undefined });
+      // stable id used by the admin tombstone layer ("sheet:<section>::<link>")
+      cur.items.push({ id: `sheet:${cur.section}::${f}`, title: a, link: f, note: k || undefined });
     }
   }
   return sections.filter((s) => s.items.length > 0);

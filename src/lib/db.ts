@@ -164,6 +164,38 @@ export function ensureSchema(): Promise<void> {
       await db.$executeRawUnsafe(`ALTER TABLE "SiteOverride" ADD COLUMN IF NOT EXISTS "labels" TEXT[] NOT NULL DEFAULT '{}'`)
       await db.$executeRawUnsafe(`ALTER TABLE "SiteOverride" ALTER COLUMN "mainCategory" SET DEFAULT ''`)
       await db.$executeRawUnsafe(`ALTER TABLE "SiteOverride" ALTER COLUMN "subCategory" SET DEFAULT ''`)
+      await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "AdminAuth" (
+        "id" TEXT PRIMARY KEY,
+        "passwordHash" TEXT NOT NULL,
+        "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`)
+      await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "AdminSession" (
+        "id" TEXT PRIMARY KEY,
+        "token" TEXT NOT NULL UNIQUE,
+        "expiresAt" TIMESTAMP(3) NOT NULL,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`)
+      await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "QuoteTemplate" (
+        "id" TEXT PRIMARY KEY,
+        "title" TEXT NOT NULL,
+        "body" TEXT NOT NULL,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`)
+      await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "InstructionSheetItem" (
+        "id" TEXT PRIMARY KEY,
+        "section" TEXT NOT NULL,
+        "title" TEXT NOT NULL,
+        "link" TEXT NOT NULL DEFAULT '',
+        "note" TEXT NOT NULL DEFAULT '',
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`)
+      await db.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "InstructionSheetItem_section_idx" ON "InstructionSheetItem" ("section")`)
+      await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "HiddenSheetItem" (
+        "id" TEXT PRIMARY KEY,
+        "kind" TEXT NOT NULL,
+        "key" TEXT NOT NULL UNIQUE,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`)
       await migrateLegacySiteCategories()
     })().catch((e) => {
       // allow a retry on the next request if bootstrap failed

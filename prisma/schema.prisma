@@ -49,6 +49,58 @@ model SiteOverride {
   createdAt        DateTime @default(now())
 }
 
+// Admin access — single-credential admin login (set up from the dashboard UI
+// on first use). The password is stored as a scrypt hash "salt:hash".
+model AdminAuth {
+  id           String   @id @default(cuid())
+  passwordHash String
+  updatedAt    DateTime @updatedAt
+}
+
+// Admin login sessions — the cookie holds a random token, the row is the
+// source of truth (30-day expiry, deleted on logout).
+model AdminSession {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
+
+// Quotation templates added by the admin from the dashboard, merged into the
+// sheet-synced list at read time.
+model QuoteTemplate {
+  id        String   @id @default(cuid())
+  title     String
+  body      String
+  createdAt DateTime @default(now())
+}
+
+// Instruction-sheet items (and sheets) added by the admin from the dashboard,
+// merged into the sheet-synced sections at read time. "link" is optional so a
+// sheet can also be plain text guidance.
+model InstructionSheetItem {
+  id        String   @id @default(cuid())
+  section   String
+  title     String
+  link      String   @default("")
+  note      String   @default("")
+  createdAt DateTime @default(now())
+
+  @@index([section])
+}
+
+// Tombstones for sheet-synced items the admin deleted from the dashboard —
+// keeps them hidden across every sheet re-sync (same idea as SiteOverride:
+// manual decisions survive the sync). kind: "quote" | "instruction".
+// Quote keys are the sheet parser ids ("quote-<column>"); instruction keys
+// are "sheet:<section>::<link>".
+model HiddenSheetItem {
+  id        String   @id @default(cuid())
+  kind      String
+  key       String   @unique
+  createdAt DateTime @default(now())
+}
+
 // Sales orders — the single source of truth for the dashboard.
 // Seeded from the Google Sheet on first run; afterwards edited from the
 // Orders tab. "Sync from Sheet" replaces sheet-origin rows and keeps

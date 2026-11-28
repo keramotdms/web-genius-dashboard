@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isAdmin } from "@/lib/admin-auth";
 import { loadDashboardData } from "@/lib/orders-store";
 import { getMergedReferences, setSiteCategory } from "@/lib/reference-sites";
 import { aiConfigured, geminiText } from "@/lib/gemini";
@@ -130,6 +131,9 @@ Return ONLY a compact JSON array (no markdown fences): [{"i": <index>, "website"
 }
 
 export async function POST() {
+  if (!(await isAdmin())) {
+    return NextResponse.json({ ok: false, error: "Admin login required." }, { status: 401 });
+  }
   const startedAt = Date.now();
   // hard ceiling for ANY work in this function — anchored at REQUEST start
   // because loadDashboardData (sheet download + DB sync) can eat 10–20s BEFORE

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isAdmin } from "@/lib/admin-auth";
 import { db, ensureSchema } from "@/lib/db";
 import {
   classifySite,
@@ -60,6 +61,9 @@ function filledCount(rows: string[][], col: number): number {
 }
 
 export async function POST(req: NextRequest) {
+  if (!(await isAdmin())) {
+    return NextResponse.json({ ok: false, error: "Admin login required." }, { status: 401 });
+  }
   try {
     let csvText = "";
 

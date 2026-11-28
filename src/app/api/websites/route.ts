@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isAdmin } from "@/lib/admin-auth";
 import { db, ensureSchema } from "@/lib/db";
 import {
   classifySite,
@@ -40,6 +41,9 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  if (!(await isAdmin())) {
+    return NextResponse.json({ ok: false, error: "Admin login required." }, { status: 401 });
+  }
   try {
     const body = await req.json().catch(() => ({}));
     const url = cleanUrl(String(body?.url ?? ""));
@@ -79,6 +83,9 @@ export async function POST(req: NextRequest) {
 
 /** re-categorize / relabel an existing site (custom row updated directly, sheet site via override) */
 export async function PATCH(req: NextRequest) {
+  if (!(await isAdmin())) {
+    return NextResponse.json({ ok: false, error: "Admin login required." }, { status: 401 });
+  }
   try {
     const body = await req.json().catch(() => ({}));
     const url = cleanUrl(String(body?.url ?? ""));
@@ -124,6 +131,9 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  if (!(await isAdmin())) {
+    return NextResponse.json({ ok: false, error: "Admin login required." }, { status: 401 });
+  }
   try {
     const id = req.nextUrl.searchParams.get("id");
     if (!id) {

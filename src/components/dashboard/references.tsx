@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { toast } from "@/hooks/use-toast";
+import { useAdmin } from "@/hooks/use-admin";
 import type { DashboardData, RefSite } from "@/lib/types";
 import {
   classifySite,
@@ -253,6 +254,8 @@ function LabelChips({
 }
 
 export default function References({ data, reload }: { data: DashboardData; reload?: () => void }) {
+  // ── admin gate: only signed-in admins may change the library ──
+  const admin = useAdmin((s) => s.admin);
   // ── filters: CMS → Website Category → Business Name → Label ──
   const [platform, setPlatform] = useState("All");
   const [websiteCat, setWebsiteCat] = useState("All");
@@ -798,7 +801,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
               </CardTitle>
               <CardDescription>
                 {data.references.length} example websites — filter by CMS, website category, business name and
-                big-client labels, or add your own
+                big-client labels{admin ? ", or add your own" : " · sign in as admin to add or edit websites"}
               </CardDescription>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -807,35 +810,39 @@ export default function References({ data, reload }: { data: DashboardData; relo
                   <X className="mr-1 h-4 w-4" /> Clear filters
                 </Button>
               )}
-              <Button
-                size="sm"
-                onClick={runAiCategorize}
-                disabled={aiBusy}
-                variant="outline"
-                className="border-border bg-accent text-accent-foreground hover:bg-accent/80 hover:text-accent-foreground"
-              >
-                <Wand2 className={`mr-1 h-4 w-4 ${aiBusy ? "animate-pulse" : ""}`} />
-                {aiBusy ? "AI working…" : "AI categorize"}
-                {aiRemaining > 0 && !aiBusy && (
-                  <span className="ml-1 rounded-full bg-primary/10 px-1.5 text-[10px] font-semibold text-primary">
-                    {aiRemaining}
-                  </span>
-                )}
-              </Button>
-              <Button
-                size="sm"
-                onClick={openImportDialog}
-                variant="outline"
-                className="border-teal-400/30 text-teal-300 hover:bg-teal-400/10 hover:text-teal-300"
-              >
-                <Upload className="mr-1 h-4 w-4" /> Import CSV
-              </Button>
-              <Button
-                size="sm"
-                onClick={openAddDialog}
-              >
-                <Plus className="mr-1 h-4 w-4" /> Add website
-              </Button>
+              {admin && (
+                <>
+                  <Button
+                    size="sm"
+                    onClick={runAiCategorize}
+                    disabled={aiBusy}
+                    variant="outline"
+                    className="border-border bg-accent text-accent-foreground hover:bg-accent/80 hover:text-accent-foreground"
+                  >
+                    <Wand2 className={`mr-1 h-4 w-4 ${aiBusy ? "animate-pulse" : ""}`} />
+                    {aiBusy ? "AI working…" : "AI categorize"}
+                    {aiRemaining > 0 && !aiBusy && (
+                      <span className="ml-1 rounded-full bg-primary/10 px-1.5 text-[10px] font-semibold text-primary">
+                        {aiRemaining}
+                      </span>
+                    )}
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={openImportDialog}
+                    variant="outline"
+                    className="border-teal-400/30 text-teal-300 hover:bg-teal-400/10 hover:text-teal-300"
+                  >
+                    <Upload className="mr-1 h-4 w-4" /> Import CSV
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={openAddDialog}
+                  >
+                    <Plus className="mr-1 h-4 w-4" /> Add website
+                  </Button>
+                </>
+              )}
             </div>
           </div>
 
@@ -979,16 +986,18 @@ export default function References({ data, reload }: { data: DashboardData; relo
                         </Badge>
                       </div>
                       <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => openEditDialog(r)}
-                          aria-label={`Change category and labels of ${hostOf(r.url)}`}
-                          title="Change category & labels"
-                          className="rounded-full border bg-card p-1.5 text-muted-foreground transition-colors hover:border-teal-400/50 hover:text-teal-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/60"
-                        >
-                          <Pencil className="h-3 w-3" aria-hidden="true" />
-                        </button>
-                        {r.custom && (
+                        {admin && (
+                          <button
+                            type="button"
+                            onClick={() => openEditDialog(r)}
+                            aria-label={`Change category and labels of ${hostOf(r.url)}`}
+                            title="Change category & labels"
+                            className="rounded-full border bg-card p-1.5 text-muted-foreground transition-colors hover:border-teal-400/50 hover:text-teal-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/60"
+                          >
+                            <Pencil className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        )}
+                        {admin && r.custom && (
                           <button
                             type="button"
                             onClick={() => setDeletingSite(r)}

@@ -46,6 +46,8 @@ export interface Quote {
   id: string;
   title: string;
   body: string;
+  /** true when added from the dashboard (stored in the app database) */
+  custom?: boolean;
 }
 
 export interface RefSite {
@@ -99,9 +101,13 @@ export interface GuideRow {
 }
 
 export interface InstructionItem {
+  /** stable id — sheet items: "sheet:<section>::<link>", dashboard items: DB id */
+  id: string;
   title: string;
   link: string;
   note?: string;
+  /** true when added from the dashboard (stored in the app database) */
+  custom?: boolean;
 }
 
 export interface InstructionSection {

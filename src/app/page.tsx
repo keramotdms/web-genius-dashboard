@@ -24,6 +24,7 @@ import Quotes from "@/components/dashboard/quotes";
 import References from "@/components/dashboard/references";
 import Instructions from "@/components/dashboard/instructions";
 import OrdersManager from "@/components/dashboard/orders-manager";
+import AdminAccess from "@/components/dashboard/admin-access";
 
 interface ApiResp {
   ok: boolean;
@@ -172,6 +173,7 @@ export default function Home() {
                 </Badge>
               </>
             )}
+            <AdminAccess />
             <Badge
               variant="outline"
               className="gap-1.5 border-border bg-background text-muted-foreground"
@@ -250,13 +252,13 @@ export default function Home() {
               <Members data={data} />
             </TabsContent>
             <TabsContent value="quotes" className="mt-0">
-              <Quotes data={data} />
+              <Quotes data={data} reload={softReload} />
             </TabsContent>
             <TabsContent value="references" className="mt-0">
               <References data={data} reload={() => load(true)} />
             </TabsContent>
             <TabsContent value="messages" className="mt-0">
-              <Instructions data={data} />
+              <Instructions data={data} reload={softReload} />
             </TabsContent>
           </Tabs>
         ) : null}

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { loadDashboardData } from "@/lib/orders-store";
 import { getMergedReferences } from "@/lib/reference-sites";
+import { getMergedInstructions, getMergedQuotes } from "@/lib/admin-content";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -14,10 +15,18 @@ export async function GET(req: NextRequest) {
     // merge manually-added sites into the sheet-synced library and apply the
     // manual category-override layer — getMergedReferences never mutates the
     // cached object, it always builds a fresh array.
-    const references = await getMergedReferences(data.references);
+    // Admin-managed quotations and instruction sheets merge the same way:
+    // dashboard-added rows are appended, deleted sheet items stay tombstoned.
+    const [references, quotes, instructions] = await Promise.all([
+      getMergedReferences(data.references),
+      getMergedQuotes(data.quotes),
+      getMergedInstructions(data.instructions),
+    ]);
     const merged = {
       ...data,
       references,
+      quotes,
+      instructions,
     };
     return NextResponse.json({
       ok: true,
