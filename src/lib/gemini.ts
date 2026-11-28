@@ -64,10 +64,10 @@ function geminiKey(): string | undefined {
 }
 
 /**
- * OpenRouter key lookup (same case-insensitive style). When present, AI calls
- * go to OpenRouter FIRST — its free models have fresh quota even after the
- * Gemini free daily cap is exhausted — and only fall back to Gemini direct
- * when OpenRouter fails.
+ * OpenRouter key lookup (same case-insensitive style). OpenRouter is the
+ * FALLBACK provider now — AI calls go to direct Gemini FIRST (the primary
+ * key) and only fall back to OpenRouter's free models when the Gemini chain
+ * fails (e.g. the free daily cap is exhausted).
  */
 const OR_KEY_TARGETS = ["OPENROUTER_API_KEY", "OPENROUTER_KEY"].map(norm);
 
@@ -402,24 +402,28 @@ async function geminiDirectText(system: string, user: string, opts: GeminiOption
 
 /**
  * One-shot text call with automatic provider routing:
- * 1. OpenRouter free-model chain (when OPENROUTER_API_KEY is set) — keeps
- *    working after the Gemini free daily cap hits;
- * 2. direct Gemini chain (primary + fallback models).
+ * 1. direct Gemini chain (primary + fallback models) — the primary provider;
+ * 2. OpenRouter free-model chain (when OPENROUTER_API_KEY is set) — fallback
+ *    that keeps working after the Gemini free daily cap hits.
  * Throws with BOTH provider errors when both paths fail, so the toast tells
  * the whole story.
  */
 export async function geminiText(system: string, user: string, opts: GeminiOptions = {}): Promise<string> {
-  const orKey = openRouterKey();
-  if (!orKey) return geminiDirectText(system, user, opts);
+  if (!geminiKey()) {
+    const orOnly = openRouterKey();
+    if (!orOnly) throw new Error("No AI key configured (GEMINI_API_KEY / OPENROUTER_API_KEY)");
+    return postOpenRouter(orOnly, system, user, opts);
+  }
   try {
-    return await postOpenRouter(orKey, system, user, opts);
+    return await geminiDirectText(system, user, opts);
   } catch (e) {
-    const orError = (e as Error).message;
-    if (!geminiKey()) throw e; // nothing to fall back to — surface the OpenRouter error
+    const gemError = (e as Error).message;
+    const orKey = openRouterKey();
+    if (!orKey) throw e; // nothing to fall back to — surface the Gemini error
     try {
-      return await geminiDirectText(system, user, opts);
-    } catch (ge) {
-      throw new Error(`${orError} | Gemini fallback also failed: ${(ge as Error).message}`);
+      return await postOpenRouter(orKey, system, user, opts);
+    } catch (oe) {
+      throw new Error(`${gemError} | OpenRouter fallback also failed: ${(oe as Error).message}`);
     }
   }
 }

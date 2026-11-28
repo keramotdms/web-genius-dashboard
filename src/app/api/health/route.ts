@@ -71,9 +71,10 @@ export async function GET() {
   }
 
   // 5) AI keys present? (AI features degrade gracefully without them)
-  //    Two providers are supported: OpenRouter (tried FIRST when set — its
-  //    free models keep working after the Gemini daily cap) and Gemini direct.
-  //    "source"/"candidates" show WHICH env var names are visible (never values).
+  //    Two providers are supported: Gemini direct (tried FIRST — the primary
+  //    key) and OpenRouter (fallback — its free models keep working after the
+  //    Gemini daily cap). "source"/"candidates" show WHICH env var names are
+  //    visible (never values).
   const geminiSource = geminiKeySource();
   const candidates = geminiKeyCandidates();
   checks.geminiKey = {
@@ -86,17 +87,19 @@ export async function GET() {
       : candidates.length
         ? `Found env var${candidates.length > 1 ? "s" : ""} ${candidates.map((c) => c.name + (c.empty ? " (empty)" : "")) .join(", ")}, but none is a recognized key name. Rename the key to GEMINI_API_KEY (Production scope) or use one of: GEMINI_API_KEY, GOOGLE_GENERATIVE_AI_API_KEY, GOOGLE_API_KEY, GEMINI_KEY — then Redeploy.`
         : openRouterConfigured()
-          ? "No GEMINI*/GOOGLE* env var visible — fine: AI runs through OpenRouter right now. Add GEMINI_API_KEY if you also want the direct-Gemini fallback."
+          ? "No GEMINI*/GOOGLE* env var visible — AI runs through OpenRouter only right now. Add GEMINI_API_KEY to make direct Gemini the primary provider."
           : "No GEMINI*/GOOGLE* env var is visible to this deployment. Add GEMINI_API_KEY with the value of your Gemini key in Vercel → Settings → Environment Variables (scope: Production, Preview and Development), then Redeploy.",
   };
   checks.aiProvider = {
     ok: aiConfigured(),
     openRouter: openRouterConfigured(),
     gemini: geminiSource || null,
-    note: openRouterConfigured()
-      ? "AI calls route: OpenRouter free models → Gemini direct."
-      : geminiSource
-        ? "AI calls route: Gemini direct (primary + 5 fallback models)."
+    note: geminiSource
+      ? openRouterConfigured()
+        ? "AI calls route: Gemini direct (primary + fallback models) → OpenRouter free models."
+        : "AI calls route: Gemini direct (primary + 5 fallback models)."
+      : openRouterConfigured()
+        ? "AI calls route: OpenRouter free models only (no GEMINI_API_KEY — direct Gemini unavailable)."
         : "AI is not configured — categorize/insights will report an error until a key is added.",
   };
 

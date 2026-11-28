@@ -26,7 +26,7 @@ export async function GET() {
   const openRouter = {
     configured: openRouterConfigured(),
     note: openRouterConfigured()
-      ? "OPENROUTER_API_KEY is set — AI calls try the free-model chain below FIRST, then fall back to direct Gemini."
+      ? "OPENROUTER_API_KEY is set — AI calls go to direct Gemini FIRST, then fall back to the free-model chain below when Gemini fails."
       : "OPENROUTER_API_KEY is not set — AI calls go straight to Gemini direct.",
   };
 
