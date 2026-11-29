@@ -26,6 +26,23 @@ export interface SiteCategoryPatch {
   labels?: string[];
 }
 
+/**
+ * Canonical key for a website URL so the same site can never be counted or
+ * shown twice: scheme, "www.", default ports, query/hash and trailing
+ * slashes are ignored. "https://www.Acme.com/About/" and "http://acme.com"
+ * share one key; genuinely different paths (e.g. wixsite.com/jamn-crew) stay
+ * distinct.
+ */
+export function normalizeSiteUrl(url: string): string {
+  let u = url.trim().toLowerCase();
+  u = u.replace(/^[a-z][a-z0-9+.-]*:\/\//, ""); // scheme
+  u = u.replace(/^www\./, ""); // www prefix
+  u = u.replace(/:80(?=[/?#]|$)/, "").replace(/:443(?=[/?#]|$)/, ""); // default ports
+  u = u.split(/[?#]/)[0]; // query string + fragment
+  u = u.replace(/\/+$/, ""); // trailing slashes
+  return u;
+}
+
 /** websites added manually from the dashboard, stored in the app database */
 export async function getCustomSites(): Promise<RefSite[]> {
   try {
@@ -54,7 +71,9 @@ export async function getOverrides(): Promise<Map<string, SiteCategoryPatch>> {
     const rows = await db.siteOverride.findMany();
     return new Map(
       rows.map((r) => [
-        r.url.toLowerCase(),
+        // normalized so an override written for "https://www.X.com/" also
+        // lands on rows stored as "http://x.com" (same site, other spelling)
+        normalizeSiteUrl(r.url),
         {
           platform: (r as { platform?: string }).platform ?? "",
           websiteCategory: r.websiteCategory,
@@ -73,7 +92,7 @@ export async function getOverrides(): Promise<Map<string, SiteCategoryPatch>> {
 export function applyOverrides(refs: RefSite[], overrides: Map<string, SiteCategoryPatch>): RefSite[] {
   if (!overrides.size) return refs;
   return refs.map((r) => {
-    const ov = overrides.get(r.url.toLowerCase());
+    const ov = overrides.get(normalizeSiteUrl(r.url));
     if (!ov) return r;
     return {
       ...r,
@@ -93,10 +112,60 @@ export function withCoreSub(refs: RefSite[]): RefSite[] {
   });
 }
 
-/** sheet refs + custom sites, with the override + new-taxonomy layers applied */
+/**
+ * Merge rows that point at the SAME website (a sheet-synced row next to a
+ * dashboard-added row for the same URL, or one URL saved in two spellings).
+ *
+ * The sheet-synced row keeps its identity — a dashboard-added row only fills
+ * gaps (a real platform where the sheet row says "Other", missing categories,
+ * extra labels). When only custom rows share a key, the first one stays the
+ * carrier. This runs on every read, so historical duplicates vanish from the
+ * library without touching the database.
+ */
+function dedupeReferences(refs: RefSite[]): RefSite[] {
+  const groups = new Map<string, RefSite[]>();
+  for (const r of refs) {
+    const key = normalizeSiteUrl(r.url);
+    const g = groups.get(key);
+    if (g) g.push(r);
+    else groups.set(key, [r]);
+  }
+
+  const out: RefSite[] = [];
+  for (const g of groups.values()) {
+    if (g.length === 1) {
+      out.push(g[0]);
+      continue;
+    }
+    const sheetRows = g.filter((r) => !r.custom);
+    const customRows = g.filter((r) => r.custom);
+    // sheet rows first: they carry the sheet's own classification
+    const ordered = sheetRows.length ? [...sheetRows, ...customRows] : g;
+    const base = { ...ordered[0] };
+    for (const other of ordered.slice(1)) {
+      if ((base.platform === "Other" || !base.platform) && other.platform && other.platform !== "Other") {
+        base.platform = other.platform;
+      }
+      base.websiteCategory = base.websiteCategory || other.websiteCategory;
+      base.businessCategory = base.businessCategory || other.businessCategory;
+      base.category = base.category || other.category;
+      const labels = new Set([...(base.labels ?? []), ...(other.labels ?? [])]);
+      if (labels.size) base.labels = [...labels];
+    }
+    if (sheetRows.length) {
+      // the survivor is the sheet-synced site — dashboard identity is dropped
+      // (a custom:true row here would show a delete button with no valid id)
+      delete base.custom;
+    }
+    out.push(base);
+  }
+  return out;
+}
+
+/** sheet refs + custom sites, with the override, dedupe + new-taxonomy layers applied */
 export async function getMergedReferences(sheetRefs: RefSite[]): Promise<RefSite[]> {
   const [customSites, overrides] = await Promise.all([getCustomSites(), getOverrides()]);
-  return withCoreSub(applyOverrides([...sheetRefs, ...customSites], overrides));
+  return withCoreSub(dedupeReferences(applyOverrides([...sheetRefs, ...customSites], overrides)));
 }
 
 /**

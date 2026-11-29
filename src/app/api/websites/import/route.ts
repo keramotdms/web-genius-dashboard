@@ -10,6 +10,8 @@ import {
   sanitizeLabels,
 } from "@/lib/site-taxonomy";
 import { parseCsv } from "@/lib/csv-parser";
+import { getDashboardData } from "@/lib/sheet-data";
+import { normalizeSiteUrl } from "@/lib/reference-sites";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -151,6 +153,17 @@ export async function POST(req: NextRequest) {
 
     await ensureSchema();
 
+    // ── sheet-synced URLs must never become custom duplicates ──
+    // The library already carries every site on the References sheet; importing
+    // one of them used to add a second row (shown under two platforms).
+    let sheetKeys: Set<string> | null = null;
+    try {
+      const sheetData = await getDashboardData();
+      sheetKeys = new Set(sheetData.references.map((r) => normalizeSiteUrl(r.url)));
+    } catch {
+      sheetKeys = null; // sheet unreachable: fail open, read-layer dedupe still protects the view
+    }
+
     // ── build import candidates with auto-categorisation ──
     const seen = new Set<string>();
     const toInsert: Array<{
@@ -164,6 +177,7 @@ export async function POST(req: NextRequest) {
     const invalid: Array<{ row: number; value: string; reason: string }> = [];
     let duplicatesInFile = 0;
     let missingUrl = 0;
+    let alreadyOnSheet = 0;
 
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
@@ -185,6 +199,13 @@ export async function POST(req: NextRequest) {
         continue;
       }
       seen.add(key);
+
+      // already on the References sheet → skip, the library has it under its
+      // sheet-synced classification
+      if (sheetKeys?.has(normalizeSiteUrl(url))) {
+        alreadyOnSheet++;
+        continue;
+      }
 
       // platform: explicit CSV column wins, otherwise sniff from the URL.
       // If the platform cell is not a known CMS name it is most likely a
@@ -237,7 +258,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       imported: fresh.length,
-      alreadyInLibrary,
+      alreadyInLibrary: alreadyInLibrary + alreadyOnSheet,
+      alreadyOnSheet,
       duplicatesInFile,
       missingUrl,
       invalid: invalid.slice(0, 50),

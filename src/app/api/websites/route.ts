@@ -9,7 +9,8 @@ import {
   sanitizeBusinessCategory,
   sanitizeLabels,
 } from "@/lib/site-taxonomy";
-import { getCustomSites, setSiteCategory } from "@/lib/reference-sites";
+import { getDashboardData } from "@/lib/sheet-data";
+import { getCustomSites, setSiteCategory, normalizeSiteUrl } from "@/lib/reference-sites";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -68,6 +69,20 @@ export async function POST(req: NextRequest) {
     const existing = await db.customSite.findFirst({
       where: { url: { equals: url.toLowerCase() } },
     });
+
+    // a site that is already sheet-synced must not become a custom duplicate —
+    // that is how the library ended up showing one website under two platforms
+    try {
+      const sheetRefs = await getDashboardData();
+      const key = normalizeSiteUrl(url);
+      if (sheetRefs.references.some((r) => normalizeSiteUrl(r.url) === key)) {
+        return NextResponse.json({ ok: true, site: null, exists: true });
+      }
+    } catch {
+      // sheet unreachable: fail open — the read-layer dedupe still protects
+      // the library view from showing the same site twice
+    }
+
     if (existing) {
       return NextResponse.json({ ok: true, site: existing, exists: true });
     }
