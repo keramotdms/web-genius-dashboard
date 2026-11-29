@@ -66,6 +66,13 @@ export interface RefSite {
   custom?: boolean;
   /** DB id for custom sites (needed for deletion) */
   id?: string;
+  /** NEW TAXONOMY — derived core category (one of the 8 cores, or "Out of the Box") */
+  coreCategory?: string;
+  /** NEW TAXONOMY — derived sub-category inside the core (or "Out of the Box") */
+  subCategory?: string;
+  /** how the core/sub pair was derived: direct (stored new name), rule (legacy
+   * map) or review (unresolved — AI migration / admin review pending) */
+  subSource?: "direct" | "rule" | "review";
 }
 
 export interface SourceStat {

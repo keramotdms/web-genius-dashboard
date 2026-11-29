@@ -43,6 +43,7 @@ model CustomSite {
 model SiteOverride {
   id               String   @id @default(cuid())
   url              String   @unique
+  platform         String   @default("")
   websiteCategory  String   @default("") @map("mainCategory")
   businessCategory String   @default("") @map("subCategory")
   labels           String[] @default([])

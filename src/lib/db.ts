@@ -162,6 +162,7 @@ export function ensureSchema(): Promise<void> {
         "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
       )`)
       await db.$executeRawUnsafe(`ALTER TABLE "SiteOverride" ADD COLUMN IF NOT EXISTS "labels" TEXT[] NOT NULL DEFAULT '{}'`)
+      await db.$executeRawUnsafe(`ALTER TABLE "SiteOverride" ADD COLUMN IF NOT EXISTS "platform" TEXT NOT NULL DEFAULT ''`)
       await db.$executeRawUnsafe(`ALTER TABLE "SiteOverride" ALTER COLUMN "mainCategory" SET DEFAULT ''`)
       await db.$executeRawUnsafe(`ALTER TABLE "SiteOverride" ALTER COLUMN "subCategory" SET DEFAULT ''`)
       await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "AdminAuth" (

@@ -1,18 +1,23 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "@/hooks/use-toast";
 import { useAdmin } from "@/hooks/use-admin";
 import type { DashboardData, RefSite } from "@/lib/types";
 import {
   classifySite,
+  CORE_CATEGORIES,
   CORE_PLATFORMS,
+  OUT_OF_THE_BOX,
+  SUB_CATEGORIES,
+  SUB_CATEGORY_GROUPS,
   WEBSITE_CATEGORIES,
-  BUSINESS_CATEGORIES,
   SITE_LABELS,
   isGenericBusiness,
   isValidWebsiteCategory,
   shortWebsiteCategory,
+  shortSubCategory,
+  subsOfCore,
 } from "@/lib/site-taxonomy";
 import { hostOf, platformClass, siteLabelClass, websiteCategoryClass } from "@/components/dashboard/shared";
 import { Badge } from "@/components/ui/badge";
@@ -55,14 +60,18 @@ import {
 } from "@/components/ui/accordion";
 import {
   BookOpenCheck,
+  Check,
+  ChevronRight,
   ExternalLink,
   FileSpreadsheet,
   Globe,
   Layers,
   Library,
   Lightbulb,
+  ListChecks,
   Pencil,
   Plus,
+  Radar,
   Search,
   Tag,
   Trash2,
@@ -106,6 +115,7 @@ function guessPlatform(url: string): string {
   if (/wixsite|\.wix\./.test(t)) return "Wix";
   if (/squarespace|sqsp\.cn/.test(t)) return "Squarespace";
   if (/webflow/.test(t)) return "Webflow";
+  if (/leadconnector|highlevel|msgsndr|gohighlevel/.test(t)) return "GHL";
   return "Other";
 }
 
@@ -137,7 +147,8 @@ function Pill({
   );
 }
 
-/** Business-name picker: type your own OR pick from the grouped suggestion list. */
+/** Sub-category picker: type your own OR pick from the grouped suggestion list.
+ * (Grouped by the NEW drill-down cores — replaces the legacy business-name list.) */
 function BusinessPicker({
   value,
   onChange,
@@ -160,8 +171,8 @@ function BusinessPicker({
 
   const matches = useMemo(() => {
     const t = text.trim().toLowerCase();
-    if (!t) return BUSINESS_CATEGORIES.slice(0, 8);
-    return BUSINESS_CATEGORIES.filter((b) => b.toLowerCase().includes(t)).slice(0, 8);
+    if (!t) return SUB_CATEGORIES.slice(0, 8);
+    return SUB_CATEGORIES.filter((b) => b.toLowerCase().includes(t)).slice(0, 8);
   }, [text]);
 
   return (
@@ -178,11 +189,11 @@ function BusinessPicker({
         onKeyDown={(e) => {
           if (e.key === "Escape") setOpen(false);
         }}
-        aria-label="Business name category"
+        aria-label="Sub-category"
         aria-expanded={open && matches.length > 0}
         role="combobox"
         aria-controls="business-suggestions"
-        placeholder={placeholder ?? "e.g. cleaning service, bakery shop, X News Paper…"}
+        placeholder={placeholder ?? "e.g. Grocery, Organic Food & Beverages…"}
         autoComplete="off"
       />
       {open && matches.length > 0 && (
@@ -213,7 +224,7 @@ function BusinessPicker({
         </div>
       )}
       <p className="mt-1 text-[11px] text-muted-foreground">
-        Pick a suggestion or type your own business name — anything like “consultant”, “X News Paper” works.
+        Pick a sub-category from the list or type your own — anything like “Food delivery service” works.
       </p>
     </div>
   );
@@ -252,13 +263,105 @@ function LabelChips({
   );
 }
 
+/**
+ * Drill-down navigation card (CMS / core / sub-category).
+ * Accessibility contract (the 60-30-10 rule from the color pass): the accent
+ * treatment is reserved for the SELECTED action point; a selected card shows a
+ * check icon + strong count badge so low-vision users catch the active state
+ * without relying on color alone. Zero-count cards stay visible but dimmed.
+ */
+function NavCard({
+  active,
+  dimmed,
+  onClick,
+  title,
+  count,
+}: {
+  active: boolean;
+  dimmed?: boolean;
+  onClick: () => void;
+  title: string;
+  count: number;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`min-h-[44px] rounded-xl border px-3.5 py-2 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
+        active
+          ? "border-primary bg-primary text-primary-foreground shadow-sm"
+          : dimmed
+            ? "border-border/70 bg-card/60 text-muted-foreground/70 hover:border-primary/40 hover:text-foreground"
+            : "border-border bg-card text-foreground hover:border-primary/50 hover:bg-primary/[0.06]"
+      }`}
+    >
+      <span className="flex items-center justify-between gap-2">
+        <span className="text-sm font-semibold leading-tight">{title}</span>
+        <span
+          className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
+            active ? "bg-primary-foreground/25 text-primary-foreground" : "bg-primary/10 text-primary"
+          }`}
+        >
+          {count}
+        </span>
+        {active && <Check className="h-4 w-4 shrink-0" aria-hidden="true" />}
+      </span>
+    </button>
+  );
+}
+
+/** One row of the review panel: an unresolved site with its own sub-picker. */
+function ReviewRow({
+  site,
+  onPick,
+}: {
+  site: RefSite;
+  onPick: (site: RefSite, sub: string) => void;
+}) {
+  const [choice, setChoice] = useState("");
+  return (
+    <li className="flex flex-col gap-2 rounded-lg border bg-card p-2.5 sm:flex-row sm:items-center">
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium text-foreground/80">{site.businessCategory || hostOf(site.url)}</p>
+        <p className="truncate text-xs text-muted-foreground">
+          {site.platform} · {hostOf(site.url)}
+        </p>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        <Select value={choice} onValueChange={setChoice}>
+          <SelectTrigger className="h-9 w-[280px] max-w-[60vw]">
+            <SelectValue placeholder="Pick a sub-category…" />
+          </SelectTrigger>
+          <SelectContent className="max-h-72">
+            {SUB_CATEGORY_GROUPS.map((g) => (
+              <div key={g.core}>
+                <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-muted-foreground">{g.core}</p>
+                {g.items.map((s) => (
+                  <SelectItem key={s} value={s}>
+                    {s}
+                  </SelectItem>
+                ))}
+              </div>
+            ))}
+            <SelectItem value={OUT_OF_THE_BOX}>{OUT_OF_THE_BOX}</SelectItem>
+          </SelectContent>
+        </Select>
+        <Button size="sm" disabled={!choice} onClick={() => onPick(site, choice)}>
+          Save
+        </Button>
+      </div>
+    </li>
+  );
+}
+
 export default function References({ data, reload }: { data: DashboardData; reload?: () => void }) {
   // ── admin gate: only signed-in admins may change the library ──
   const admin = useAdmin((s) => s.admin);
-  // ── filters: CMS → Website Category → Business Name → Label ──
+  // ── filters: the drill-down path CMS → Core → Sub + Label (+ search) ──
   const [platform, setPlatform] = useState("All");
-  const [websiteCat, setWebsiteCat] = useState("All");
-  const [businessCat, setBusinessCat] = useState("All");
+  const [coreCat, setCoreCat] = useState("All"); // "All" | one of the 8 cores | OUT_OF_THE_BOX
+  const [subCat, setSubCat] = useState("All"); // "All" | one sub | OUT_OF_THE_BOX
   const [labelFilter, setLabelFilter] = useState("All");
   const [q, setQ] = useState("");
   const [requirement, setRequirement] = useState("");
@@ -284,6 +387,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
 
   // ── edit dialog state ──
   const [editSite, setEditSite] = useState<RefSite | null>(null);
+  const [editPlatform, setEditPlatform] = useState("Other");
   const [editWebsite, setEditWebsite] = useState(DEFAULT_WEBSITE_CATEGORY);
   const [editBusiness, setEditBusiness] = useState("");
   const [editLabels, setEditLabels] = useState<string[]>([]);
@@ -296,15 +400,38 @@ export default function References({ data, reload }: { data: DashboardData; relo
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
 
-  // ── AI auto-categorize ──
-  const [aiBusy, setAiBusy] = useState(false);
-  const aiRemaining = useMemo(
-    () =>
-      data.references.filter(
-        (r) => isGenericBusiness(r.businessCategory) || !isValidWebsiteCategory(r.websiteCategory)
-      ).length,
-    [data.references],
-  );
+  // ── NEW-taxonomy migration + CMS detection + review panel (admin) ──
+  const [migrateBusy, setMigrateBusy] = useState(false);
+  const [detectBusy, setDetectBusy] = useState(false);
+  const [detectProgress, setDetectProgress] = useState("");
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const reviewSites = useMemo(() => data.references.filter((r) => r.subSource === "review"), [data.references]);
+  const otherSites = useMemo(() => data.references.filter((r) => r.platform === "Other"), [data.references]);
+
+  // ── shareable drill-down state (?cms=&core=&sub=&q=) ──
+  const [urlHydrated, setUrlHydrated] = useState(false);
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    const cms = sp.get("cms");
+    const core = sp.get("core");
+    const sub = sp.get("sub");
+    const query = sp.get("q");
+    if (cms && [...CORE_PLATFORMS, "All"].includes(cms)) setPlatform(cms);
+    if (core && [...CORE_CATEGORIES, OUT_OF_THE_BOX, "All"].includes(core)) setCoreCat(core);
+    if (sub && [...SUB_CATEGORIES, OUT_OF_THE_BOX, "All"].includes(sub)) setSubCat(sub);
+    if (query) setQ(query);
+    setUrlHydrated(true);
+  }, []);
+  useEffect(() => {
+    if (!urlHydrated) return;
+    const sp = new URLSearchParams();
+    if (platform !== "All") sp.set("cms", platform);
+    if (coreCat !== "All") sp.set("core", coreCat);
+    if (subCat !== "All") sp.set("sub", subCat);
+    if (q.trim()) sp.set("q", q.trim());
+    const search = sp.toString();
+    window.history.replaceState(null, "", search ? `?${search}` : window.location.pathname);
+  }, [urlHydrated, platform, coreCat, subCat, q]);
 
   const toggleLabel = (list: string[], setList: (v: string[]) => void, label: string) => {
     setList(list.includes(label) ? list.filter((l) => l !== label) : [...list, label]);
@@ -369,6 +496,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
 
   const openEditDialog = (site: RefSite) => {
     setEditSite(site);
+    setEditPlatform(CORE_PLATFORMS.includes(site.platform) ? site.platform : "Other");
     setEditWebsite(isValidWebsiteCategory(site.websiteCategory) ? site.websiteCategory : DEFAULT_WEBSITE_CATEGORY);
     setEditBusiness(site.businessCategory || "");
     setEditLabels(site.labels ?? []);
@@ -384,6 +512,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           url: editSite.url,
+          platform: editPlatform,
           websiteCategory: editWebsite,
           businessCategory: editBusiness,
           labels: editLabels,
@@ -489,141 +618,214 @@ export default function References({ data, reload }: { data: DashboardData; relo
     }
   };
 
-  const runAiCategorize = async () => {
-    setAiBusy(true);
-    try {
-      const res = await fetch("/api/ai/websites/categorize", { method: "POST" });
-      const json = await res.json();
-      if (!res.ok || !json.ok) throw new Error(json.error ?? "AI categorization failed");
-      if (json.refined === 0) {
-        toast({
-          title: json.warning ? "AI could not categorize right now" : "Nothing to refine",
-          description:
-            json.warning
-              ? String(json.warning).slice(0, 140)
-              : "Every website already has a specific category.",
-          variant: json.warning ? "destructive" : "default",
-        });
-      } else {
-        toast({
-          title: `${json.refined} website${json.refined === 1 ? "" : "s"} categorized by AI`,
-          description:
-            json.remaining > 0
-              ? `${json.remaining} generic ones left — click again to continue.`
-              : "All generic buckets are cleared.",
-        });
-      }
-      reload?.();
-    } catch (e) {
-      toast({
-        title: "AI categorize failed",
-        description: e instanceof Error ? e.message : "Please try again.",
-        variant: "destructive",
-      });
-    } finally {
-      setAiBusy(false);
-    }
-  };
-
-  // Level 1 — CMS counts (independent of other filters). The 5 core platforms
-  // ALWAYS show — even with 0 sites — in the order the team defined
-  // (WordPress, Wix, Shopify, Squarespace, Webflow); "Other" appears only
-  // when sheet data actually contains it.
+  // Level 1 — CMS counts (independent of other filters). The named platforms
+  // ALWAYS show — even with 0 sites — in the team's order (WordPress, Shopify,
+  // Wix, Squarespace, Webflow, GHL); "Other" (custom/unknown CMS) is kept
+  // visible too so no library site ever hides from the drill-down.
   const platformOptions = useMemo(() => {
     const counts = new Map<string, number>();
     for (const r of data.references) counts.set(r.platform, (counts.get(r.platform) ?? 0) + 1);
-    const core = CORE_PLATFORMS.filter((p) => p !== "Other").map((p) => [p, counts.get(p) ?? 0] as [string, number]);
+    const named = CORE_PLATFORMS.filter((p) => p !== "Other").map((p) => [p, counts.get(p) ?? 0] as [string, number]);
+    const other = counts.get("Other") ?? 0;
     const extra = [...counts.entries()].filter(([p]) => !CORE_PLATFORMS.includes(p));
-    return [["All", data.references.length] as [string, number], ...core, ...extra];
+    return [["All", data.references.length] as [string, number], ...named, ["Other", other] as [string, number], ...extra];
   }, [data.references]);
 
-  // Level 2 — website categories within the selected CMS
-  const websiteOptions = useMemo(() => {
+  // Level 2 — core categories within the selected CMS (8 cores + Out of the
+  // Box, every card visible even at 0 so the whole taxonomy is trustworthy)
+  const coreOptions = useMemo(() => {
     const counts = new Map<string, number>();
     for (const r of data.references) {
       if (platform !== "All" && r.platform !== platform) continue;
-      counts.set(r.websiteCategory, (counts.get(r.websiteCategory) ?? 0) + 1);
+      const c = r.coreCategory || OUT_OF_THE_BOX;
+      counts.set(c, (counts.get(c) ?? 0) + 1);
     }
     const total = [...counts.values()].reduce((s, c) => s + c, 0);
-    const ordered = WEBSITE_CATEGORIES.filter((w) => counts.has(w));
-    const extra = [...counts.keys()].filter((w) => !WEBSITE_CATEGORIES.includes(w));
-    const sorted = [...extra].sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0));
-    return [["All", total] as [string, number], ...[...ordered, ...sorted].map((w) => [w, counts.get(w) ?? 0] as [string, number])];
+    return [["All", total] as [string, number], ...[...CORE_CATEGORIES, OUT_OF_THE_BOX].map((c) => [c, counts.get(c) ?? 0] as [string, number])];
   }, [data.references, platform]);
 
-  // Level 3 — business names within the selected CMS + website category
-  const businessOptions = useMemo(() => {
+  // Level 3 — sub-categories within the selected CMS + core ("Out of the Box"
+  // has no sub-level: its results render directly)
+  const subOptions = useMemo(() => {
+    if (coreCat === "All" || coreCat === OUT_OF_THE_BOX) return [] as Array<[string, number]>;
     const counts = new Map<string, number>();
     for (const r of data.references) {
       if (platform !== "All" && r.platform !== platform) continue;
-      if (websiteCat !== "All" && r.websiteCategory !== websiteCat) continue;
-      counts.set(r.businessCategory, (counts.get(r.businessCategory) ?? 0) + 1);
+      if (r.coreCategory !== coreCat) continue;
+      counts.set(r.subCategory || OUT_OF_THE_BOX, (counts.get(r.subCategory || OUT_OF_THE_BOX) ?? 0) + 1);
     }
     const total = [...counts.values()].reduce((s, c) => s + c, 0);
-    const suggestionOrder = BUSINESS_CATEGORIES;
-    const known = suggestionOrder.filter((b) => counts.has(b));
-    const extra = [...counts.keys()].filter((b) => !suggestionOrder.includes(b)).sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0));
-    return [["All", total] as [string, number], ...[...known, ...extra].map((b) => [b, counts.get(b) ?? 0] as [string, number])];
-  }, [data.references, platform, websiteCat]);
+    const listed = subsOfCore(coreCat).map((s) => [s, counts.get(s) ?? 0] as [string, number]);
+    const extra = [...counts.entries()]
+      .filter(([s]) => !subsOfCore(coreCat).includes(s))
+      .sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))
+      .map(([s, c]) => [s, c] as [string, number]);
+    return [["All", total] as [string, number], ...listed, ...extra];
+  }, [data.references, platform, coreCat]);
 
   // Level 4 — label counts within everything selected so far
   const labelOptions = useMemo(() => {
     const counts = new Map<string, number>();
     for (const r of data.references) {
       if (platform !== "All" && r.platform !== platform) continue;
-      if (websiteCat !== "All" && r.websiteCategory !== websiteCat) continue;
-      if (businessCat !== "All" && r.businessCategory !== businessCat) continue;
+      if (coreCat !== "All" && r.coreCategory !== coreCat) continue;
+      if (subCat !== "All" && r.subCategory !== subCat) continue;
       for (const l of r.labels ?? []) counts.set(l, (counts.get(l) ?? 0) + 1);
     }
     return SITE_LABELS.map((l) => [l, counts.get(l) ?? 0] as [string, number]);
-  }, [data.references, platform, websiteCat, businessCat]);
+  }, [data.references, platform, coreCat, subCat]);
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return data.references.filter((r) => {
       if (platform !== "All" && r.platform !== platform) return false;
-      if (websiteCat !== "All" && r.websiteCategory !== websiteCat) return false;
-      if (businessCat !== "All" && r.businessCategory !== businessCat) return false;
+      if (coreCat !== "All" && (r.coreCategory || OUT_OF_THE_BOX) !== coreCat) return false;
+      if (subCat !== "All" && (r.subCategory || OUT_OF_THE_BOX) !== subCat) return false;
       if (labelFilter !== "All" && !(r.labels ?? []).includes(labelFilter)) return false;
       if (!needle) return true;
       return (
         r.category.toLowerCase().includes(needle) ||
         r.businessCategory.toLowerCase().includes(needle) ||
         r.websiteCategory.toLowerCase().includes(needle) ||
+        (r.subCategory ?? "").toLowerCase().includes(needle) ||
         (r.labels ?? []).some((l) => l.toLowerCase().includes(needle)) ||
         r.url.toLowerCase().includes(needle)
       );
     });
-  }, [data.references, platform, websiteCat, businessCat, labelFilter, q]);
+  }, [data.references, platform, coreCat, subCat, labelFilter, q]);
 
   const pickPlatform = (p: string) => {
     setPlatform(p);
-    setWebsiteCat("All");
-    setBusinessCat("All");
+    setCoreCat("All");
+    setSubCat("All");
     setLabelFilter("All");
     setShownCount(REF_PAGE);
   };
-  const pickWebsite = (t: string) => {
-    setWebsiteCat(t);
-    setBusinessCat("All");
+  const pickCore = (c: string) => {
+    setCoreCat(c);
+    setSubCat("All");
     setLabelFilter("All");
     setShownCount(REF_PAGE);
   };
-  const pickBusiness = (b: string) => {
-    setBusinessCat(b);
+  const pickSub = (s: string) => {
+    setSubCat(s);
     setLabelFilter("All");
     setShownCount(REF_PAGE);
   };
   const clearAll = () => {
     setPlatform("All");
-    setWebsiteCat("All");
-    setBusinessCat("All");
+    setCoreCat("All");
+    setSubCat("All");
     setLabelFilter("All");
     setQ("");
     setShownCount(REF_PAGE);
   };
   const hasFilters =
-    platform !== "All" || websiteCat !== "All" || businessCat !== "All" || labelFilter !== "All" || q.trim() !== "";
+    platform !== "All" || coreCat !== "All" || subCat !== "All" || labelFilter !== "All" || q.trim() !== "";
+
+  /** AI migration: resolve every "review" site into the new sub-categories.
+   * Loops up to 4 rounds (each round ≈ 60 sites) until nothing is left. */
+  const runAiMigrate = async () => {
+    setMigrateBusy(true);
+    try {
+      let migrated = 0;
+      let remaining = -1;
+      let warning = "";
+      for (let round = 0; round < 4; round++) {
+        const res = await fetch("/api/ai/websites/migrate-core", { method: "POST" });
+        const json = await res.json();
+        if (!res.ok || !json.ok) throw new Error(json.error ?? "AI migration failed");
+        migrated += json.migrated ?? 0;
+        remaining = json.remaining ?? 0;
+        warning = json.warning ?? "";
+        if (remaining === 0 || (json.migrated ?? 0) === 0) break;
+      }
+      if (migrated === 0) {
+        toast({
+          title: warning ? "AI could not migrate right now" : "Nothing to migrate",
+          description: warning ? String(warning).slice(0, 140) : "Every website already sits in a sub-category.",
+          variant: warning ? "destructive" : "default",
+        });
+      } else {
+        toast({
+          title: `${migrated} website${migrated === 1 ? "" : "s"} placed in the new taxonomy`,
+          description: remaining > 0 ? `${remaining} left — click again to continue.` : "All unclear sites are resolved.",
+        });
+      }
+      reload?.();
+    } catch (e) {
+      toast({
+        title: "AI migration failed",
+        description: e instanceof Error ? e.message : "Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setMigrateBusy(false);
+    }
+  };
+
+  /** CMS detection for the "Other" sites — chunked into ≤20-URL calls so every
+   * request stays well inside the serverless window, with progress toasts. */
+  const runDetectCms = async () => {
+    const urls = otherSites.map((r) => r.url);
+    if (!urls.length) {
+      toast({ title: "Nothing to detect", description: "No \"Custom / Other\" websites in the library." });
+      return;
+    }
+    setDetectBusy(true);
+    let detected = 0;
+    try {
+      for (let i = 0; i < urls.length; i += 20) {
+        const chunk = urls.slice(i, i + 20);
+        setDetectProgress(`${Math.min(i + chunk.length, urls.length)}/${urls.length}`);
+        const res = await fetch("/api/admin/detect-cms", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ urls: chunk }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.ok) throw new Error(json.error ?? "Detection failed");
+        detected += json.detected ?? 0;
+      }
+      toast({
+        title: `${detected} of ${urls.length} websites identified`,
+        description: detected
+          ? "Their CMS cards now show them. The rest stay in Custom / Other."
+          : "None could be fingerprinted — they stay in Custom / Other.",
+      });
+      reload?.();
+    } catch (e) {
+      toast({
+        title: "CMS detection failed",
+        description: e instanceof Error ? e.message : "Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setDetectBusy(false);
+      setDetectProgress("");
+    }
+  };
+
+  /** manual sub-category fix from the review panel (same layer as edit dialog) */
+  const saveReviewFix = async (site: RefSite, sub: string) => {
+    try {
+      const res = await fetch("/api/websites", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: site.url, businessCategory: sub }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error ?? "Could not update");
+      toast({ title: "Sub-category saved", description: `${hostOf(site.url)} → ${sub}` });
+      reload?.();
+    } catch (e) {
+      toast({
+        title: "Update failed",
+        description: e instanceof Error ? e.message : "Please try again.",
+        variant: "destructive",
+      });
+    }
+  };
 
   const findWebsites = async () => {
     if (requirement.trim().length < 3) {
@@ -790,7 +992,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
         </CardContent>
       </Card>
 
-      {/* Library browser with cascading filters */}
+      {/* Library browser with the drill-down: CMS → Core → Sub → results */}
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -799,8 +1001,8 @@ export default function References({ data, reload }: { data: DashboardData; relo
                 <Layers className="h-5 w-5 text-sky-400" /> Reference Library
               </CardTitle>
               <CardDescription>
-                {data.references.length} example websites — filter by CMS, website category, business name and
-                big-client labels{admin ? ", or add your own" : " · sign in as admin to add or edit websites"}
+                {data.references.length} example websites — pick a CMS, then a core category, then the exact
+                sub-category{admin ? ", or add your own" : " · sign in as admin to add or edit websites"}
               </CardDescription>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -813,24 +1015,46 @@ export default function References({ data, reload }: { data: DashboardData; relo
                 <>
                   <Button
                     size="sm"
-                    onClick={runAiCategorize}
-                    disabled={aiBusy}
+                    onClick={runAiMigrate}
+                    disabled={migrateBusy}
                     variant="outline"
-                    className="border-border bg-accent text-accent-foreground hover:bg-accent/80 hover:text-accent-foreground"
+                    className="border-primary/40 text-primary hover:bg-primary/10 hover:text-primary"
+                    title="Place every unclear website into the new sub-categories with AI"
                   >
-                    <Tag className={`mr-1 h-4 w-4 ${aiBusy ? "animate-spin" : ""}`} />
-                    {aiBusy ? "AI working…" : "AI categorize"}
-                    {aiRemaining > 0 && !aiBusy && (
+                    <Wand2 className={`mr-1 h-4 w-4 ${migrateBusy ? "animate-spin" : ""}`} />
+                    {migrateBusy ? "AI working…" : "AI place in taxonomy"}
+                    {reviewSites.length > 0 && !migrateBusy && (
                       <span className="ml-1 rounded-full bg-primary/10 px-1.5 text-[10px] font-semibold text-primary">
-                        {aiRemaining}
+                        {reviewSites.length}
                       </span>
                     )}
                   </Button>
                   <Button
                     size="sm"
+                    onClick={runDetectCms}
+                    disabled={detectBusy}
+                    variant="outline"
+                    className="border-border bg-card text-muted-foreground hover:text-primary"
+                    title="Fingerprint the hidden CMS of every Custom/Other website"
+                  >
+                    <Radar className={`mr-1 h-4 w-4 ${detectBusy ? "animate-spin" : ""}`} />
+                    {detectBusy ? `Detecting ${detectProgress}…` : `Detect CMS (${otherSites.length})`}
+                  </Button>
+                  {reviewSites.length > 0 && (
+                    <Button
+                      size="sm"
+                      onClick={() => setReviewOpen(true)}
+                      variant="outline"
+                      className="border-amber-400/40 text-amber-500 hover:bg-amber-400/10 hover:text-amber-400"
+                    >
+                      <ListChecks className="mr-1 h-4 w-4" /> Review ({reviewSites.length})
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
                     onClick={openImportDialog}
                     variant="outline"
-                    className="border-primary/40 text-primary hover:bg-primary/10 hover:text-primary"
+                    className="border-border bg-card text-muted-foreground hover:text-primary"
                   >
                     <Upload className="mr-1 h-4 w-4" /> Import CSV
                   </Button>
@@ -845,78 +1069,137 @@ export default function References({ data, reload }: { data: DashboardData; relo
             </div>
           </div>
 
-            {/* Level 1 — CMS Category */}
-          <div className="space-y-2 pt-2">
-            <p className="text-[11px] font-semibold text-muted-foreground">
-              1. CMS category (platform)
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {platformOptions.map(([p, count]) => (
-                <Pill key={p} active={platform === p} onClick={() => pickPlatform(p)}>
-                  {p} ({count})
-                </Pill>
-              ))}
-            </div>
+          {/* search — the fast path: works at every level, jumps straight to results */}
+          <div className="relative max-w-md pt-1">
+            <Search className="absolute left-2.5 top-[22px] h-4 w-4 text-muted-foreground" aria-hidden="true" />
+            <Input
+              type="search"
+              value={q}
+              onChange={(e) => {
+                setQ(e.target.value);
+                setShownCount(REF_PAGE);
+              }}
+              aria-label="Search the reference library"
+              autoComplete="off"
+              placeholder="Search business, category, label or URL…"
+              className="pl-8"
+            />
           </div>
 
-          {/* Level 2 — Website Category */}
-          <div className="space-y-2 pt-1">
-            <p className="text-[11px] font-semibold text-muted-foreground">
-              2. Website category
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {websiteOptions.map(([w, count]) => (
-                <Pill
-                  key={w}
-                  active={websiteCat === w}
-                  onClick={() => pickWebsite(w)}
-                  title={w}
-                >
-                  {shortWebsiteCategory(w)} ({count})
-                </Pill>
-              ))}
-            </div>
-          </div>
+          {/* breadcrumb — every step back is one click, the path is shareable via the URL */}
+          {hasFilters && (
+            <nav aria-label="Drill-down path" className="flex flex-wrap items-center gap-1 pt-1 text-xs">
+              <button
+                type="button"
+                onClick={clearAll}
+                className="rounded-full px-2 py-1 font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                All
+              </button>
+              {platform !== "All" && (
+                <>
+                  <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50" aria-hidden="true" />
+                  <button
+                    type="button"
+                    onClick={() => pickPlatform(platform) /* already there — resets deeper levels */}
+                    className="rounded-full bg-accent px-2 py-1 font-semibold text-foreground"
+                    aria-current="true"
+                  >
+                    {platform === "Other" ? "Custom / Other" : platform}
+                  </button>
+                </>
+              )}
+              {coreCat !== "All" && (
+                <>
+                  <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50" aria-hidden="true" />
+                  <button
+                    type="button"
+                    onClick={pickCore.bind(null, coreCat)}
+                    className="rounded-full bg-accent px-2 py-1 font-semibold text-foreground"
+                  >
+                    {shortSubCategory(coreCat)}
+                  </button>
+                </>
+              )}
+              {subCat !== "All" && (
+                <>
+                  <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50" aria-hidden="true" />
+                  <span className="rounded-full bg-primary px-2 py-1 font-semibold text-primary-foreground" aria-current="page">
+                    {shortSubCategory(subCat)}
+                  </span>
+                </>
+              )}
+            </nav>
+          )}
 
-          {/* Level 3 — Business Name Category */}
-          <div className="flex flex-wrap items-end gap-3 pt-1">
-            <div className="min-w-[260px] space-y-1.5">
-              <p className="text-[11px] font-semibold text-muted-foreground">
-                3. Business name category
+          {/* Level 1 — CMS cards (visible until a core is picked; picking a CMS
+              on the landing screen drills straight into its core cards) */}
+          {coreCat === "All" && (
+            <div className="space-y-2 pt-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                1. CMS card — click korle oi platform er site gulo
               </p>
-              <Select value={businessCat} onValueChange={pickBusiness}>
-                <SelectTrigger className="h-9 w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="max-h-72">
-                  {businessOptions.map(([b, count]) => (
-                    <SelectItem key={b} value={b}>
-                      {b} ({count})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
+                {platformOptions.map(([p, count]) => (
+                  <NavCard
+                    key={p}
+                    active={platform === p}
+                    dimmed={p !== "All" && count === 0}
+                    onClick={() => pickPlatform(p)}
+                    title={p === "All" ? "All CMS" : p === "Other" ? "Custom / Other" : p}
+                    count={count}
+                  />
+                ))}
+              </div>
             </div>
-            <div className="relative max-w-xs flex-1 pt-[18px]">
-              <Search className="absolute left-2.5 top-[30px] h-4 w-4 text-muted-foreground" aria-hidden="true" />
-              <Input
-                type="search"
-                value={q}
-                onChange={(e) => {
-                  setQ(e.target.value);
-                  setShownCount(REF_PAGE);
-                }}
-                aria-label="Search the reference library"
-                autoComplete="off"
-                placeholder="Search business, category, label or URL…"
-                className="pl-8"
-              />
-            </div>
-          </div>
+          )}
 
-          {/* Level 4 — Big-client labels */}
+          {/* Level 2 — core category cards (shown when a CMS is picked, AND on
+              the landing screen as the industry-first entry) */}
+          {(platform !== "All" || coreCat !== "All") && (
+            <div className="space-y-2 pt-1">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                2. Core category — {platform !== "All" ? `${platform === "Other" ? "Custom / Other" : platform} er vitore` : "industry diye khunje"}
+              </p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {coreOptions.map(([c, count]) => (
+                  <NavCard
+                    key={c}
+                    active={coreCat === c}
+                    dimmed={c !== "All" && count === 0}
+                    onClick={() => pickCore(c)}
+                    title={c === "All" ? `All of ${platform !== "All" ? (platform === "Other" ? "Custom / Other" : platform) : "the library"}` : c === OUT_OF_THE_BOX ? "Out of the Box" : c}
+                    count={count}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Level 3 — sub-category cards (Out of the Box jumps straight to results) */}
+          {coreCat !== "All" && coreCat !== OUT_OF_THE_BOX && (
+            <div className="space-y-2 pt-1">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                3. Sub-category — {shortSubCategory(coreCat)} er vitore exact match
+              </p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {subOptions.map(([s, count]) => (
+                  <NavCard
+                    key={s}
+                    active={subCat === s}
+                    dimmed={s !== "All" && count === 0}
+                    onClick={() => pickSub(s)}
+                    title={s === "All" ? `All of ${shortSubCategory(coreCat)}` : shortSubCategory(s)}
+                    count={count}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Level 4 — big-client labels */}
           <div className="space-y-2 pt-1">
-            <p className="text-[11px] font-semibold text-muted-foreground">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
               4. Labels (big-client hunting)
             </p>
             <div className="flex flex-wrap gap-2">
@@ -932,9 +1215,9 @@ export default function References({ data, reload }: { data: DashboardData; relo
           <p className="mb-2 text-xs text-muted-foreground">
             Showing <span className="font-semibold tabular-nums text-foreground">{Math.min(shownCount, filtered.length)}</span> of{" "}
             <span className="tabular-nums">{filtered.length}</span> websites
-            {platform !== "All" ? ` in ${platform}` : ""}
-            {websiteCat !== "All" ? ` · ${shortWebsiteCategory(websiteCat)}` : ""}
-            {businessCat !== "All" ? ` · ${businessCat}` : ""}
+            {platform !== "All" ? ` in ${platform === "Other" ? "Custom / Other" : platform}` : ""}
+            {coreCat !== "All" ? ` · ${shortSubCategory(coreCat)}` : ""}
+            {subCat !== "All" ? ` · ${shortSubCategory(subCat)}` : ""}
             {labelFilter !== "All" ? ` · ${labelFilter}` : ""}
           </p>
           {filtered.length ? (
@@ -953,7 +1236,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
                       className="min-w-0 flex-1"
                     >
                       <p className="truncate text-sm font-medium text-foreground/80">
-                        {r.businessCategory}
+                        {r.subCategory === OUT_OF_THE_BOX || !r.subCategory ? r.businessCategory : r.subCategory}
                         {r.custom && (
                           <span className="ml-1.5 rounded-full border border-rose-400/25 bg-rose-400/10 px-1.5 py-0.5 align-middle text-[9px] font-semibold text-rose-300">
                             added
@@ -978,10 +1261,10 @@ export default function References({ data, reload }: { data: DashboardData; relo
                         </Badge>
                         <Badge
                           variant="outline"
-                          title={r.websiteCategory}
-                          className={`max-w-[110px] truncate text-[10px] ${websiteCategoryClass(r.websiteCategory)}`}
+                          title={`${r.subCategory ?? ""} · ${r.websiteCategory}`}
+                          className={`max-w-[150px] truncate text-[10px] ${r.subCategory && r.subCategory !== OUT_OF_THE_BOX ? websiteCategoryClass(r.subCategory) : websiteCategoryClass(r.websiteCategory)}`}
                         >
-                          {shortWebsiteCategory(r.websiteCategory)}
+                          {r.subCategory && r.subCategory !== OUT_OF_THE_BOX ? shortSubCategory(r.subCategory) : shortWebsiteCategory(r.websiteCategory)}
                         </Badge>
                       </div>
                       <div className="flex items-center gap-1">
@@ -1074,7 +1357,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
             </div>
             {categorySelectItems(newWebsite, setNewWebsite)}
             <div className="space-y-1.5">
-              <Label>Business Name Category</Label>
+              <Label>Sub-category</Label>
               <BusinessPicker value={newBusiness} onChange={setNewBusiness} />
             </div>
             <div className="space-y-1.5">
@@ -1108,9 +1391,24 @@ export default function References({ data, reload }: { data: DashboardData; relo
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3.5">
+            <div className="space-y-1.5">
+              <Label>CMS Category</Label>
+              <Select value={editPlatform} onValueChange={setEditPlatform}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PLATFORM_OPTIONS.map((p) => (
+                    <SelectItem key={p} value={p}>
+                      {p === "Other" ? "Other (custom / unknown)" : p}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             {categorySelectItems(editWebsite, setEditWebsite)}
             <div className="space-y-1.5">
-              <Label>Business Name Category</Label>
+              <Label>Sub-category</Label>
               <BusinessPicker value={editBusiness} onChange={setEditBusiness} />
             </div>
             <div className="space-y-1.5">
@@ -1130,6 +1428,31 @@ export default function References({ data, reload }: { data: DashboardData; relo
               disabled={savingEdit}
             >
               {savingEdit ? "Saving…" : "Save changes"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Review panel: place every unresolved website by hand ── */}
+      <Dialog open={reviewOpen} onOpenChange={setReviewOpen}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ListChecks className="h-4 w-4 text-amber-400" /> Review unclear websites ({reviewSites.length})
+            </DialogTitle>
+            <DialogDescription>
+              AI could not confidently place these in the new taxonomy. Pick the right sub-category for each —
+              every fix survives sheet re-syncs.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-[55vh] space-y-2 overflow-auto pr-1">
+            {reviewSites.map((s) => (
+              <ReviewRow key={s.url} site={s} onPick={saveReviewFix} />
+            ))}
+          </ul>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setReviewOpen(false)}>
+              Close
             </Button>
           </DialogFooter>
         </DialogContent>

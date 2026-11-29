@@ -21,8 +21,8 @@ export interface SiteClass {
   businessCategory: string;
 }
 
-/** Level 1 — CMS platforms in filter order ("Other" = unknown CMS). */
-export const CORE_PLATFORMS = ["WordPress", "Wix", "Shopify", "Squarespace", "Webflow", "Other"];
+/** Level 1 — CMS platforms in filter order ("Other" = unknown / custom-built CMS). */
+export const CORE_PLATFORMS = ["WordPress", "Shopify", "Wix", "Squarespace", "Webflow", "GHL", "Other"];
 
 /** Level 2 — the 20 website categories, exactly as the team defined them. */
 export const WEBSITE_CATEGORIES = [
@@ -231,6 +231,8 @@ const PLATFORM_FALLBACK: Record<string, SiteClass> = {
   WordPress: { websiteCategory: "Corporate / Company Profile Website", businessCategory: "General Business" },
   Wix: { websiteCategory: "Corporate / Company Profile Website", businessCategory: "General Business" },
   Webflow: { websiteCategory: "Corporate / Company Profile Website", businessCategory: "General Business" },
+  // GoHighLevel sites are mostly funnels, booking pages and membership sites
+  GHL: { websiteCategory: "Sales Funnel Website", businessCategory: "General Business" },
   Other: { websiteCategory: "Corporate / Company Profile Website", businessCategory: "General Business" },
 };
 
@@ -442,3 +444,374 @@ export function sanitizeLabels(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
   return [...new Set(v.map((l) => String(l).trim()).filter((l) => SITE_LABELS.includes(l)))];
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * NEW TAXONOMY — the sales-friendly drill-down (2026 redesign)
+ *
+ * Level 1: CMS cards (CORE_PLATFORMS above, GHL added)
+ * Level 2: 8 core categories + "Out of the Box"
+ * Level 3: sub-categories inside each core (exactly the team's list)
+ *
+ * The legacy fields (websiteCategory, businessCategory) keep their stored
+ * values — coreCategory/subCategory are DERIVED from them on every merge, so
+ * the old sheet data keeps working and manual fixes (SiteOverride rows that
+ * already hold a new sub name) simply win.
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+/** The 9th level-2 card: websites that live outside the 8 core categories. */
+export const OUT_OF_THE_BOX = "Out of the Box";
+
+/** Level 2 — the 8 core categories, in the team's order. */
+export const CORE_CATEGORIES = [
+  "E-commerce & Online Stores",
+  "Corporate, Agency & B2B Services",
+  "Local Businesses & Home Services",
+  "Personal Brand, Coaches & Portfolios",
+  "Landing Pages & Sales Funnels",
+  "Blogging, Magazine & News Media",
+  "LMS, Online Courses & Membership Communities",
+  "Events, Bookings & Hospitality",
+];
+
+/** Level 3 — sub-categories grouped under their core category (team's exact list). */
+export const SUB_CATEGORY_GROUPS: Array<{ core: string; items: string[] }> = [
+  {
+    core: "E-commerce & Online Stores",
+    items: [
+      "Fashion & Apparel (Men, Women & Kids)",
+      "Jewelry & Luxury Accessories",
+      "Beauty, Skincare & Cosmetics",
+      "Electronics & Gadgets",
+      "Home Decor & Furniture",
+      "Grocery, Organic Food & Beverages",
+      "Health, Fitness & Supplements",
+      "Digital Products & Print-on-Demand",
+    ],
+  },
+  {
+    core: "Corporate, Agency & B2B Services",
+    items: [
+      "Digital Marketing & Creative Agencies",
+      "IT, Software & SaaS Companies",
+      "Legal Services & Law Firms",
+      "Accounting, Tax & Financial Consulting",
+      "Real Estate & Property Management",
+      "Architecture, Interior & Construction Firms",
+      "Logistics, Supply Chain & Manufacturing",
+      "HR, Recruitment & Business Consulting",
+    ],
+  },
+  {
+    core: "Local Businesses & Home Services",
+    items: [
+      "Medical, Dental & Healthcare Clinics",
+      "Restaurants, Cafes & Catering",
+      "Salons, Spas & Barbershops",
+      "Gyms, Yoga & Fitness Studios",
+      "Cleaning, Plumbing & Repair Services",
+      "Landscaping, Roofing & Solar Services",
+      "Automotive Repair & Car Dealerships",
+      "Pet Care, Grooming & Veterinary Services",
+    ],
+  },
+  {
+    core: "Personal Brand, Coaches & Portfolios",
+    items: [
+      "Business, Executive & Career Coaches",
+      "Health, Fitness & Mindset Coaches",
+      "Photographers & Videographers",
+      "Graphic, UI/UX & Web Designers",
+      "Authors, Speakers & Podcasters",
+      "Artists, Musicians & Entertainers",
+      "Freelancers & Independent Consultants",
+    ],
+  },
+  {
+    core: "Landing Pages & Sales Funnels",
+    items: [
+      "SaaS & App Launch Pages",
+      "Webinar & Live Workshop Registrations",
+      "Lead Magnet & Free E-book Funnels",
+      "High-Ticket Coaching & Strategy Call Funnels",
+      "Single Product & Dropshipping Funnels",
+      "Pre-Launch & Waitlist Pages",
+      "Real Estate & Local Lead Gen Funnels",
+    ],
+  },
+  {
+    core: "Blogging, Magazine & News Media",
+    items: [
+      "Tech, AI & Gadget Reviews",
+      "Personal Finance, Crypto & Investing",
+      "Travel, Lifestyle & Food Blogs",
+      "Health, Wellness & Parenting",
+      "News, Politics & Current Affairs",
+      "Fashion, Beauty & Entertainment Magazines",
+      "Affiliate & Product Comparison Sites",
+    ],
+  },
+  {
+    core: "LMS, Online Courses & Membership Communities",
+    items: [
+      "Skill Development & Coding Academies",
+      "Business, Marketing & Freelancing Courses",
+      "Language Learning & Academic Tutoring",
+      "Fitness, Yoga & Wellness Memberships",
+      "Paid Masterminds & Private Communities",
+      "Corporate Training & Certification Portals",
+      "Kids Education & Homeschooling Platforms",
+    ],
+  },
+  {
+    core: "Events, Bookings & Hospitality",
+    items: [
+      "Hotels, Resorts & Vacation Rentals",
+      "Conferences, Summits & Trade Shows",
+      "Weddings, Parties & Event Planners",
+      "Concerts, Festivals & Ticketed Shows",
+      "Travel Agencies & Tour Operators",
+      "Coworking Spaces & Meeting Room Bookings",
+    ],
+  },
+];
+
+/** Flat list of all 58 sub-categories (drives pickers and AI prompts). */
+export const SUB_CATEGORIES: string[] = SUB_CATEGORY_GROUPS.flatMap((g) => g.items);
+
+/** sub → core lookup (each sub belongs to exactly one core). */
+export const CORE_OF_SUB: Record<string, string> = Object.fromEntries(
+  SUB_CATEGORY_GROUPS.flatMap((g) => g.items.map((s) => [s, g.core]))
+);
+
+/** Which sub-categories does a core contain — "Out of the Box" has none. */
+export function subsOfCore(core: string): string[] {
+  return SUB_CATEGORY_GROUPS.find((g) => g.core === core)?.items ?? [];
+}
+
+/* ── rule-based migration maps: legacy values → the new sub-categories ── */
+
+/** businessCategory (level 3 legacy names) → new sub-category. 81% of the
+ * current library resolves here, deterministically. */
+export const LEGACY_BUSINESS_TO_SUB: Record<string, string> = {
+  // Retail & E-commerce Stores
+  Fashion: "Fashion & Apparel (Men, Women & Kids)",
+  "Baby & Kids": "Fashion & Apparel (Men, Women & Kids)",
+  "Health & Beauty": "Beauty, Skincare & Cosmetics",
+  "Home & Kitchen": "Home Decor & Furniture",
+  "Jewelry & Accessories": "Jewelry & Luxury Accessories",
+  Electronics: "Electronics & Gadgets",
+  "Grocery & Food": "Grocery, Organic Food & Beverages",
+  "Gifts & Seasonal": "Grocery, Organic Food & Beverages",
+  "Sports & Outdoors": "Health, Fitness & Supplements",
+  "Books, Media & Games": "Digital Products & Print-on-Demand",
+  "Art & Handmade": "Digital Products & Print-on-Demand",
+  "Pet Supplies": "Pet Care, Grooming & Veterinary Services",
+  Automotive: "Automotive Repair & Car Dealerships",
+  // Home & Lifestyle
+  "Housekeeping & Cleaning Services": "Cleaning, Plumbing & Repair Services",
+  "Laundry & Dry Cleaning Services": "Cleaning, Plumbing & Repair Services",
+  "Pest Control Services": "Cleaning, Plumbing & Repair Services",
+  Plumbing: "Cleaning, Plumbing & Repair Services",
+  "Plumbing Services": "Cleaning, Plumbing & Repair Services",
+  "Electrical Services": "Cleaning, Plumbing & Repair Services",
+  "HVAC Services": "Cleaning, Plumbing & Repair Services",
+  "Handyman Services": "Cleaning, Plumbing & Repair Services",
+  "Painting & Decorating Services": "Cleaning, Plumbing & Repair Services",
+  "Moving & Storage Services": "Logistics, Supply Chain & Manufacturing",
+  "Furniture Assembly & Repair Services": "Cleaning, Plumbing & Repair Services",
+  "Appliance Repair Services": "Cleaning, Plumbing & Repair Services",
+  "Pool Cleaning & Maintenance Services": "Cleaning, Plumbing & Repair Services",
+  "Gardening & Landscaping Services": "Landscaping, Roofing & Solar Services",
+  // Automotive
+  "Car Washing & Detailing": "Automotive Repair & Car Dealerships",
+  "Oil Change & Lube Services": "Automotive Repair & Car Dealerships",
+  "Tire Repair & Replacement": "Automotive Repair & Car Dealerships",
+  "Car Repair & Maintenance Services": "Automotive Repair & Car Dealerships",
+  "Towing & Recovery Services": "Automotive Repair & Car Dealerships",
+  "Car Rental & Leasing": "Automotive Repair & Car Dealerships",
+  // Professional Services
+  "Legal Services": "Legal Services & Law Firms",
+  "Accounting & Tax Services": "Accounting, Tax & Financial Consulting",
+  "Financial Planning": "Accounting, Tax & Financial Consulting",
+  "Insurance Services": "Accounting, Tax & Financial Consulting",
+  "IT Support & Consulting": "IT, Software & SaaS Companies",
+  "Web Design & Development": "IT, Software & SaaS Companies",
+  "Graphic Design": "Graphic, UI/UX & Web Designers",
+  "Business Consulting Services": "HR, Recruitment & Business Consulting",
+  "Staffing & Recruitment Services": "HR, Recruitment & Business Consulting",
+  "Tutoring & Education Services": "Language Learning & Academic Tutoring",
+  "Translation & Interpretation Services": "Language Learning & Academic Tutoring",
+  "Delivery & Courier Services": "Logistics, Supply Chain & Manufacturing",
+  "Transportation Services": "Logistics, Supply Chain & Manufacturing",
+  "Catering & Event Planning": "Restaurants, Cafes & Catering",
+  "Travel & Tour Services": "Travel Agencies & Tour Operators",
+  "Real Estate Services": "Real Estate & Property Management",
+  "Residential Real Estate": "Real Estate & Property Management",
+  "Commercial Real Estate": "Real Estate & Property Management",
+  "Digital Marketing": "Digital Marketing & Creative Agencies",
+  // Agencies
+  "Advertising Agencies": "Digital Marketing & Creative Agencies",
+  "Digital Marketing Agencies": "Digital Marketing & Creative Agencies",
+  "Public Relations Agencies": "Digital Marketing & Creative Agencies",
+  "Web Agency": "Digital Marketing & Creative Agencies",
+  // Personal Care & Wellness
+  "Hair Salon & Styling": "Salons, Spas & Barbershops",
+  "Barber Shop": "Salons, Spas & Barbershops",
+  "Nail Salon": "Salons, Spas & Barbershops",
+  "Spa & Massage Therapy": "Salons, Spas & Barbershops",
+  "Skin Care & Beauty Studio": "Beauty, Skincare & Cosmetics",
+  "Gym & Fitness Training": "Gyms, Yoga & Fitness Studios",
+  "Yoga & Meditation Studio": "Gyms, Yoga & Fitness Studios",
+  "Weight Loss & Nutrition Coaching": "Health, Fitness & Mindset Coaches",
+  "Mental Health & Counseling": "Health, Fitness & Mindset Coaches",
+  // Food, Events & Other
+  "Restaurant & Cafe": "Restaurants, Cafes & Catering",
+  "Bakery Shop": "Restaurants, Cafes & Catering",
+  "Photography & Videography": "Photographers & Videographers",
+  "Event Management": "Weddings, Parties & Event Planners",
+  "Pet Care Services": "Pet Care, Grooming & Veterinary Services",
+  "Security Services": "Cleaning, Plumbing & Repair Services",
+  "Construction & Renovation": "Architecture, Interior & Construction Firms",
+  "Printing & Signage": "Architecture, Interior & Construction Firms",
+  "Education & Childcare": "Kids Education & Homeschooling Platforms",
+  "Healthcare & Medical": "Medical, Dental & Healthcare Clinics",
+};
+
+/** websiteCategory (level 2 legacy names) → new sub — only the DETERMINISTIC
+ * ones. Generic multi-sub types (LMS, Portfolio, Landing Page…) are left to the
+ * AI migration / admin review instead of guessing. */
+export const LEGACY_WEBCAT_TO_SUB: Record<string, string> = {
+  "Agency (Agency Business-Based) Website": "Digital Marketing & Creative Agencies",
+  "SaaS (Software as a Service) Website": "IT, Software & SaaS Companies",
+  "Real Estate / Property Listing Website": "Real Estate & Property Management",
+  "Event / Conference Website": "Conferences, Summits & Trade Shows",
+  "News Portal Website": "News, Politics & Current Affairs",
+  "Dropshipping / Affiliate Marketing Website": "Single Product & Dropshipping Funnels",
+};
+
+/** websiteCategory values that sit OUTSIDE the 8 cores by definition. */
+export const OUT_OF_BOX_WEBCATS = new Set([
+  "Non-Profit / NGO / Charity Website",
+  "Directory / Listing Website",
+  "Job Portal Website",
+  "Forum / Community Website",
+]);
+
+export type SubSource = "direct" | "rule" | "review";
+
+export interface CoreSubClass {
+  coreCategory: string;
+  subCategory: string;
+  /** how it was resolved: a stored new-sub name (direct), a legacy rule map
+   * (rule), or nothing matched — goes to "Out of the Box" + review panel */
+  source: SubSource;
+}
+
+/**
+ * Derive the new (core, sub) pair from a site's stored classification.
+ * Order matters:
+ *   1. stored value IS a new sub already (admin fix / AI migration wrote it)
+ *   2. legacy businessCategory → sub rule map
+ *   3. legacy websiteCategory → sub rule map (deterministic types only)
+ *   4. legacy websiteCategory is out-of-box by definition (NGO, directory…)
+ *   5. nothing matched → "Out of the Box" + source "review" (AI/admin fixes it)
+ */
+export function classifyCoreSub(
+  websiteCategory: string,
+  businessCategory: string,
+): CoreSubClass {
+  const biz = (businessCategory || "").trim();
+  const web = (websiteCategory || "").trim();
+
+  // 1 — already on the new taxonomy (written by admin review or AI migration)
+  if (biz && CORE_OF_SUB[biz]) {
+    return { coreCategory: CORE_OF_SUB[biz], subCategory: biz, source: "direct" };
+  }
+
+  // 2 — legacy business name maps deterministically
+  if (biz && LEGACY_BUSINESS_TO_SUB[biz]) {
+    const sub = LEGACY_BUSINESS_TO_SUB[biz];
+    return { coreCategory: CORE_OF_SUB[sub], subCategory: sub, source: "rule" };
+  }
+
+  // 3 — deterministic website-type map
+  if (web && LEGACY_WEBCAT_TO_SUB[web]) {
+    const sub = LEGACY_WEBCAT_TO_SUB[web];
+    return { coreCategory: CORE_OF_SUB[sub], subCategory: sub, source: "rule" };
+  }
+
+  // 4 — outside the 8 cores by definition
+  if (web && OUT_OF_BOX_WEBCATS.has(web)) {
+    return { coreCategory: OUT_OF_THE_BOX, subCategory: OUT_OF_THE_BOX, source: "rule" };
+  }
+
+  // 5 — unresolved: needs the AI migration or an admin review decision
+  return { coreCategory: OUT_OF_THE_BOX, subCategory: OUT_OF_THE_BOX, source: "review" };
+}
+
+/** short badge label for the new sub-categories (keeps result cards compact). */
+const SUB_SHORT_NAMES: Record<string, string> = {
+  "Fashion & Apparel (Men, Women & Kids)": "Fashion & Apparel",
+  "Grocery, Organic Food & Beverages": "Grocery & Beverages",
+  "IT, Software & SaaS Companies": "IT & SaaS",
+  "Digital Marketing & Creative Agencies": "Marketing & Agencies",
+  "Medical, Dental & Healthcare Clinics": "Healthcare Clinics",
+  "Restaurants, Cafes & Catering": "Restaurants & Cafes",
+  "Salons, Spas & Barbershops": "Salons & Spas",
+  "Gyms, Yoga & Fitness Studios": "Gyms & Fitness",
+  "Cleaning, Plumbing & Repair Services": "Cleaning & Repair",
+  "Landscaping, Roofing & Solar Services": "Landscaping & Solar",
+  "Automotive Repair & Car Dealerships": "Automotive & Dealerships",
+  "Pet Care, Grooming & Veterinary Services": "Pet Care & Vet",
+  "Business, Executive & Career Coaches": "Business & Career Coaches",
+  "Health, Fitness & Mindset Coaches": "Fitness & Mindset Coaches",
+  "Photographers & Videographers": "Photographers",
+  "Graphic, UI/UX & Web Designers": "UI/UX & Web Designers",
+  "Authors, Speakers & Podcasters": "Authors & Podcasters",
+  "Artists, Musicians & Entertainers": "Artists & Musicians",
+  "Freelancers & Independent Consultants": "Freelancers & Consultants",
+  "SaaS & App Launch Pages": "SaaS & App Launch",
+  "Webinar & Live Workshop Registrations": "Webinar Registrations",
+  "Lead Magnet & Free E-book Funnels": "Lead Magnet Funnels",
+  "High-Ticket Coaching & Strategy Call Funnels": "High-Ticket Funnels",
+  "Single Product & Dropshipping Funnels": "Dropshipping Funnels",
+  "Pre-Launch & Waitlist Pages": "Pre-Launch & Waitlist",
+  "Real Estate & Local Lead Gen Funnels": "Local Lead Gen Funnels",
+  "Personal Finance, Crypto & Investing": "Finance & Crypto",
+  "Travel, Lifestyle & Food Blogs": "Travel & Food Blogs",
+  "Health, Wellness & Parenting": "Health & Parenting",
+  "News, Politics & Current Affairs": "News & Politics",
+  "Fashion, Beauty & Entertainment Magazines": "Fashion & Entertainment",
+  "Affiliate & Product Comparison Sites": "Affiliate & Comparison",
+  "Skill Development & Coding Academies": "Coding Academies",
+  "Business, Marketing & Freelancing Courses": "Business & Marketing Courses",
+  "Language Learning & Academic Tutoring": "Language & Tutoring",
+  "Fitness, Yoga & Wellness Memberships": "Fitness Memberships",
+  "Paid Masterminds & Private Communities": "Masterminds & Communities",
+  "Corporate Training & Certification Portals": "Corporate Training",
+  "Kids Education & Homeschooling Platforms": "Kids Education",
+  "Hotels, Resorts & Vacation Rentals": "Hotels & Resorts",
+  "Conferences, Summits & Trade Shows": "Conferences & Expos",
+  "Weddings, Parties & Event Planners": "Weddings & Events",
+  "Concerts, Festivals & Ticketed Shows": "Concerts & Festivals",
+  "Travel Agencies & Tour Operators": "Travel & Tours",
+  "Coworking Spaces & Meeting Room Bookings": "Coworking & Bookings",
+  "Accounting, Tax & Financial Consulting": "Accounting & Finance",
+  "Legal Services & Law Firms": "Legal & Law Firms",
+  "Real Estate & Property Management": "Real Estate",
+  "Architecture, Interior & Construction Firms": "Architecture & Construction",
+  "Logistics, Supply Chain & Manufacturing": "Logistics & Manufacturing",
+  "HR, Recruitment & Business Consulting": "HR & Consulting",
+  "Beauty, Skincare & Cosmetics": "Beauty & Cosmetics",
+  "Electronics & Gadgets": "Electronics & Gadgets",
+  "Home Decor & Furniture": "Home Decor & Furniture",
+  "Jewelry & Luxury Accessories": "Jewelry & Luxury",
+  "Health, Fitness & Supplements": "Health & Supplements",
+  "Digital Products & Print-on-Demand": "Digital Products & POD",
+  "LMS, Online Courses & Membership Communities": "LMS & Communities",
+};
+
+export function shortSubCategory(sub: string): string {
+  return SUB_SHORT_NAMES[sub] ?? sub;
+}
+

@@ -1,4 +1,5 @@
 import { db, ensureSchema } from "@/lib/db";
+import { classifyCoreSub } from "@/lib/site-taxonomy";
 import type { RefSite } from "@/lib/types";
 
 /**
@@ -8,12 +9,18 @@ import type { RefSite } from "@/lib/types";
  *   1. sheet-synced sites (parsed from the References sheet, classified by rules)
  *   2. custom sites added from the dashboard (CustomSite table)
  * plus a manual override layer (SiteOverride table) keyed by URL that fixes the
- * website category, business-name category AND big-client labels of ANY site —
- * sheet or custom — and survives re-syncs. Empty override fields mean "no manual
- * fix for this level" and are ignored when merging.
+ * platform, website category, business-name category AND big-client labels of
+ * ANY site — sheet or custom — and survives re-syncs. Empty override fields
+ * mean "no manual fix for this level" and are ignored when merging.
+ *
+ * On top of every merge the NEW drill-down taxonomy is derived: coreCategory +
+ * subCategory come from classifyCoreSub (stored new-sub name → legacy rule map
+ * → "Out of the Box" + review), so admin fixes and AI migrations written as a
+ * new sub name simply win on the next sync.
  */
 
 export interface SiteCategoryPatch {
+  platform?: string;
   websiteCategory?: string;
   businessCategory?: string;
   labels?: string[];
@@ -40,7 +47,7 @@ export async function getCustomSites(): Promise<RefSite[]> {
   }
 }
 
-/** manual fixes (categories + labels), keyed by lowercased URL */
+/** manual fixes (platform + categories + labels), keyed by lowercased URL */
 export async function getOverrides(): Promise<Map<string, SiteCategoryPatch>> {
   try {
     await ensureSchema();
@@ -48,7 +55,12 @@ export async function getOverrides(): Promise<Map<string, SiteCategoryPatch>> {
     return new Map(
       rows.map((r) => [
         r.url.toLowerCase(),
-        { websiteCategory: r.websiteCategory, businessCategory: r.businessCategory, labels: r.labels ?? [] },
+        {
+          platform: (r as { platform?: string }).platform ?? "",
+          websiteCategory: r.websiteCategory,
+          businessCategory: r.businessCategory,
+          labels: r.labels ?? [],
+        },
       ])
     );
   } catch (e) {
@@ -65,6 +77,7 @@ export function applyOverrides(refs: RefSite[], overrides: Map<string, SiteCateg
     if (!ov) return r;
     return {
       ...r,
+      platform: ov.platform || r.platform,
       websiteCategory: ov.websiteCategory || r.websiteCategory,
       businessCategory: ov.businessCategory || r.businessCategory,
       labels: ov.labels && ov.labels.length ? ov.labels : (r.labels ?? []),
@@ -72,14 +85,23 @@ export function applyOverrides(refs: RefSite[], overrides: Map<string, SiteCateg
   });
 }
 
-/** sheet refs + custom sites, with the override layer applied on top */
+/** attach the derived new-taxonomy fields (fresh array, input untouched) */
+export function withCoreSub(refs: RefSite[]): RefSite[] {
+  return refs.map((r) => {
+    const cls = classifyCoreSub(r.websiteCategory, r.businessCategory);
+    return { ...r, coreCategory: cls.coreCategory, subCategory: cls.subCategory, subSource: cls.source };
+  });
+}
+
+/** sheet refs + custom sites, with the override + new-taxonomy layers applied */
 export async function getMergedReferences(sheetRefs: RefSite[]): Promise<RefSite[]> {
   const [customSites, overrides] = await Promise.all([getCustomSites(), getOverrides()]);
-  return applyOverrides([...sheetRefs, ...customSites], overrides);
+  return withCoreSub(applyOverrides([...sheetRefs, ...customSites], overrides));
 }
 
 /**
- * Set website category / business category / labels for one website URL.
+ * Set platform / website category / business category / labels for one website
+ * URL.
  * - if the URL is a stored custom site, its row is updated directly
  * - otherwise (sheet-synced site) an override row is upserted
  * Only the provided fields are written; omitted fields keep their value.
@@ -92,6 +114,7 @@ export async function setSiteCategory(url: string, patch: SiteCategoryPatch): Pr
     await db.customSite.update({
       where: { id: existing.id },
       data: {
+        ...(patch.platform !== undefined ? { platform: patch.platform } : {}),
         ...(patch.websiteCategory !== undefined ? { websiteCategory: patch.websiteCategory } : {}),
         ...(patch.businessCategory !== undefined ? { businessCategory: patch.businessCategory } : {}),
         ...(patch.labels !== undefined ? { labels: patch.labels } : {}),
@@ -107,6 +130,7 @@ export async function setSiteCategory(url: string, patch: SiteCategoryPatch): Pr
     await db.siteOverride.update({
       where: { url: key },
       data: {
+        ...(patch.platform !== undefined ? { platform: patch.platform } : {}),
         ...(patch.websiteCategory !== undefined ? { websiteCategory: patch.websiteCategory } : {}),
         ...(patch.businessCategory !== undefined ? { businessCategory: patch.businessCategory } : {}),
         ...(patch.labels !== undefined ? { labels: patch.labels } : {}),
@@ -116,6 +140,7 @@ export async function setSiteCategory(url: string, patch: SiteCategoryPatch): Pr
     await db.siteOverride.create({
       data: {
         url: key,
+        platform: patch.platform ?? "",
         websiteCategory: patch.websiteCategory ?? "",
         businessCategory: patch.businessCategory ?? "",
         labels: patch.labels ?? [],

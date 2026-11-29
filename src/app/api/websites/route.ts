@@ -27,6 +27,7 @@ function guessPlatform(url: string): string {
   if (/wixsite|\.wix\./.test(t)) return "Wix";
   if (/squarespace|sqsp\.cn/.test(t)) return "Squarespace";
   if (/webflow/.test(t)) return "Webflow";
+  if (/leadconnector|highlevel|msgsndr|gohighlevel/.test(t)) return "GHL";
   return "Other";
 }
 
@@ -93,7 +94,18 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ ok: false, error: "A valid website URL is required." }, { status: 400 });
     }
 
-    const patch: { websiteCategory?: string; businessCategory?: string; labels?: string[] } = {};
+    const patch: { platform?: string; websiteCategory?: string; businessCategory?: string; labels?: string[] } = {};
+
+    if (body?.platform !== undefined) {
+      const platform = String(body.platform).trim();
+      if (!CORE_PLATFORMS.includes(platform)) {
+        return NextResponse.json(
+          { ok: false, error: `Invalid platform — pick one from: ${CORE_PLATFORMS.join(", ")}.` },
+          { status: 400 }
+        );
+      }
+      patch.platform = platform;
+    }
 
     if (body?.websiteCategory !== undefined) {
       const websiteCategory = String(body.websiteCategory).trim();
