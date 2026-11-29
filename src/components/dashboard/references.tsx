@@ -774,6 +774,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
     }
     setDetectBusy(true);
     let detected = 0;
+    let aiDetected = 0;
     try {
       for (let i = 0; i < urls.length; i += 20) {
         const chunk = urls.slice(i, i + 20);
@@ -781,16 +782,17 @@ export default function References({ data, reload }: { data: DashboardData; relo
         const res = await fetch("/api/admin/detect-cms", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ urls: chunk }),
+          body: JSON.stringify({ urls: chunk, ai: true }),
         });
         const json = await res.json();
         if (!res.ok || !json.ok) throw new Error(json.error ?? "Detection failed");
         detected += json.detected ?? 0;
+        aiDetected += json.aiLabeled ?? 0;
       }
       toast({
-        title: `${detected} of ${urls.length} websites identified`,
+        title: `${detected} of ${urls.length} websites identified${aiDetected ? ` (AI: ${aiDetected})` : ""}`,
         description: detected
-          ? "Their CMS cards now show them. The rest stay in Custom / Other."
+          ? `${urls.length - detected} stay in Custom / Other — click Detect again to retry those (slow or AI-capped sites).`
           : "None could be fingerprinted — they stay in Custom / Other.",
       });
       reload?.();
@@ -1035,10 +1037,10 @@ export default function References({ data, reload }: { data: DashboardData; relo
                     disabled={detectBusy}
                     variant="outline"
                     className="border-border bg-card text-muted-foreground hover:text-primary"
-                    title="Fingerprint the hidden CMS of every Custom/Other website"
+                    title="Fingerprint the hidden CMS of every Custom/Other website (deterministic markers + AI labeling)"
                   >
                     <Radar className={`mr-1 h-4 w-4 ${detectBusy ? "animate-spin" : ""}`} />
-                    {detectBusy ? `Detecting ${detectProgress}…` : `Detect CMS (${otherSites.length})`}
+                    {detectBusy ? `Detecting ${detectProgress}…` : `Detect CMS + AI (${otherSites.length})`}
                   </Button>
                   {reviewSites.length > 0 && (
                     <Button
