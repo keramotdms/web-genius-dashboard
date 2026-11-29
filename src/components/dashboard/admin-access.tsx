@@ -54,7 +54,7 @@ export default function AdminAccess() {
     setConfirm("");
     setOpen(false);
     toast({
-      title: res.setup ? "Admin password created" : "Welcome back, Admin",
+      title: res.setup ? "Admin password created" : "Signed in as admin",
       description: res.setup
         ? "This password now unlocks content management across the dashboard."
         : "You can manage templates, references and instruction sheets.",

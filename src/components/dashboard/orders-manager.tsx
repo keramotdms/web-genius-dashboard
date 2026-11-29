@@ -273,7 +273,7 @@ export default function OrdersManager({
             disabled={syncing}
             title="Pull the latest rows from the Google Sheet (your own orders are kept)"
           >
-            <CloudDownload className={`mr-1 h-4 w-4 ${syncing ? "animate-pulse" : ""}`} />
+            <CloudDownload className={`mr-1 h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
             {syncing ? "Syncing…" : "Sync from Sheet"}
           </Button>
           <Button size="sm" onClick={openAdd}>

@@ -237,7 +237,7 @@ export default function Members({ data }: { data: DashboardData }) {
                 </div>
                 <div className="h-7 flex-1 overflow-hidden rounded-lg bg-muted">
                   <div
-                    className={`h-full rounded-lg ${s.color} transition-[width] duration-500`}
+                    className={`h-full rounded-lg ${s.color}`}
                     style={{ width: `${s.widthPct}%` }}
                   />
                 </div>
@@ -253,7 +253,7 @@ export default function Members({ data }: { data: DashboardData }) {
               </div>
               <div className="h-7 flex-1 overflow-hidden rounded-lg bg-muted">
                 <div
-                  className="h-full rounded-lg bg-amber-400 transition-[width] duration-500"
+                  className="h-full rounded-lg bg-amber-400"
                   style={{ width: `${Math.max(Math.min((funnel.queryRevenue / Math.max(totalRevenueHint, 1)) * 100, 100), 2)}%` }}
                 />
               </div>

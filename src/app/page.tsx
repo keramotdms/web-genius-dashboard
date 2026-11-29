@@ -14,7 +14,6 @@ import {
   MessageSquareText,
   RefreshCw,
   ShoppingCart,
-  Sparkles,
   Users,
 } from "lucide-react";
 import { money } from "@/components/dashboard/shared";
@@ -120,7 +119,7 @@ export default function Home() {
   const syncTime = syncedAt ? new Date(syncedAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "";
 
   return (
-    <div className="relative flex min-h-screen flex-col bg-background">
+    <div className="relative flex min-h-dvh flex-col bg-background">
       {/* skip link — keyboard users reach the content without tabbing the header */}
       <a
         href="#main-content"
@@ -130,10 +129,13 @@ export default function Home() {
       </a>
       {/* Header — raised graphite surface on a hairline, ink text, one accent */}
       <header className="sticky top-0 z-40 border-b bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/85">
-        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 md:flex-row md:items-center md:justify-between md:py-3.5">
+        <div className="relative mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 md:flex-row md:items-center md:justify-between md:py-3.5">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]">
-              <Sparkles className="h-5 w-5" aria-hidden="true" />
+            <div
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-teal-400/30 bg-primary/10 text-base font-bold tracking-tight text-primary"
+              aria-hidden="true"
+            >
+              WG
             </div>
             <div className="min-w-0">
               <h1 className="text-base font-semibold tracking-tight text-foreground md:text-lg">
@@ -179,11 +181,8 @@ export default function Home() {
               className="gap-1.5 border-border bg-background text-muted-foreground"
               title={source}
             >
-              <span aria-hidden="true" className="relative flex h-2 w-2">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-              </span>
-              {syncTime ? `Synced ${syncTime}` : "Syncing…"}
+              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${refreshing || loading ? "bg-amber-400" : "bg-emerald-400"}`} />
+              {refreshing ? "Syncing…" : syncTime ? `Synced ${syncTime}` : "Loading…"}
             </Badge>
             <Button size="sm" onClick={() => load(true)} disabled={refreshing}>
               <RefreshCw className={`mr-1 h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
@@ -233,7 +232,7 @@ export default function Home() {
                     key={t.v}
                     value={t.v}
                     aria-label={t.label}
-                    className="gap-2 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-white/[0.04] hover:text-foreground data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:shadow-none"
+                    className="gap-2 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-[color,background-color] hover:bg-white/[0.04] hover:text-foreground data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:shadow-[inset_0_0_0_1px_rgb(45_212_191/0.3)]"
                   >
                     <t.icon className="h-4 w-4" />
                     <span className="hidden sm:inline">{t.label}</span>

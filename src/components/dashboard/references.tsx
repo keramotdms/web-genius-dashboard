@@ -64,7 +64,6 @@ import {
   Pencil,
   Plus,
   Search,
-  Sparkles,
   Tag,
   Trash2,
   Upload,
@@ -681,7 +680,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
         <div className="spotlight border-b border-border px-6 py-4 text-foreground">
           <div className="flex items-center gap-2.5">
             <span aria-hidden="true" className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-400/15 text-teal-300">
-              <Sparkles className="h-4 w-4" />
+              <Lightbulb className="h-4 w-4" />
             </span>
             <div>
               <h2 className="font-semibold">AI Reference Finder</h2>
@@ -701,7 +700,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
           />
           <div className="flex items-center gap-3">
             <Button onClick={findWebsites} disabled={finding}>
-              <Sparkles className={`mr-1.5 h-4 w-4 ${finding ? "animate-pulse" : ""}`} />
+              <Search className={`mr-1.5 h-4 w-4 ${finding ? "animate-spin" : ""}`} />
               {finding ? "Searching…" : "Find reference websites"}
             </Button>
             {finding && <span className="text-xs text-muted-foreground">Matching your library + searching the web…</span>}
@@ -819,7 +818,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
                     variant="outline"
                     className="border-border bg-accent text-accent-foreground hover:bg-accent/80 hover:text-accent-foreground"
                   >
-                    <Wand2 className={`mr-1 h-4 w-4 ${aiBusy ? "animate-pulse" : ""}`} />
+                    <Tag className={`mr-1 h-4 w-4 ${aiBusy ? "animate-spin" : ""}`} />
                     {aiBusy ? "AI working…" : "AI categorize"}
                     {aiRemaining > 0 && !aiBusy && (
                       <span className="ml-1 rounded-full bg-primary/10 px-1.5 text-[10px] font-semibold text-primary">

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "@/hooks/use-toast";
 import type { DashboardData } from "@/lib/types";
-import { CHART_COLORS, CHART_UI, money, pct, shortDate } from "@/components/dashboard/shared";
+import { CHART_UI, money, pct, shortDate } from "@/components/dashboard/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,27 +16,14 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  LabelList,
   Legend,
-  Pie,
-  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
-import {
-  Bot,
-  CalendarDays,
-  Coins,
-  Flag,
-  MessageSquareQuote,
-  PackageCheck,
-  RefreshCw,
-  Repeat,
-  Sprout,
-  Target,
-  TrendingUp,
-} from "lucide-react";
+import { Activity, RefreshCw, TrendingUp } from "lucide-react";
 
 interface Props {
   data: DashboardData;
@@ -138,103 +125,101 @@ export default function Overview({ data }: Props) {
     }))
     .sort((a, b) => b.count - a.count);
 
-  const cards = [
-    {
-      label: "Month Target",
-      value: money(k.monthTarget),
-      sub: k.monthLabel,
-      icon: Target,
-      chip: "bg-accent text-accent-foreground",
-    },
-    {
-      label: "Total Achievement",
-      value: money(k.achievement),
-      sub: `${k.achievementPct}% of target`,
-      icon: TrendingUp,
-      chip: "bg-accent text-accent-foreground",
-      progress: Math.min(k.achievementPct, 100),
-    },
-    {
-      label: "Away From Target",
-      value: money(Math.abs(k.awayFromTarget)),
-      sub: k.awayFromTarget > 0 ? "still to go" : "target beaten!",
-      icon: Flag,
-      chip: k.awayFromTarget > 0 ? "bg-amber-400/10 text-amber-300" : "bg-emerald-400/10 text-emerald-300",
-    },
-    {
-      label: "Green (Fresh) Sales",
-      value: money(k.greenSales),
-      sub: "brand-new clients",
-      icon: Sprout,
-      chip: "bg-emerald-400/10 text-emerald-300",
-    },
-    {
-      label: "Repeat Orders",
-      value: money(k.repeatOrders),
-      sub: "yellow sales",
-      icon: Repeat,
-      chip: "bg-amber-400/10 text-amber-300",
-    },
-    {
-      label: "Daily Avg Sales",
-      value: money(k.dailyAvgSales),
-      sub: `daily target ${money(k.fixedDailyTarget)}`,
-      icon: CalendarDays,
-      chip: "bg-accent text-accent-foreground",
-    },
-  ];
-
   const insightLines = insights
     .split("\n")
     .map((l) => l.trim())
     .filter(Boolean);
 
+  const achievementPct = Math.min(Math.round(k.achievementPct), 100);
+  const behind = k.awayFromTarget > 0;
+
   return (
     <div className="space-y-6">
-      {/* KPI cards — one card language: raised graphite surface, hairline edge, tonal icon, ink figures */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6">
-        {cards.map((c) => (
-          <div
-            key={c.label}
-            className="panel lift relative rounded-xl border bg-card p-4"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <p className="text-xs font-medium text-muted-foreground">{c.label}</p>
-              <div
-                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${c.chip}`}
-                aria-hidden="true"
-              >
-                <c.icon className="h-4 w-4" />
-              </div>
-            </div>
-            <p className="mt-1 text-2xl font-bold tracking-tight tabular-nums text-foreground">{c.value}</p>
-            <p className="mt-0.5 text-xs text-muted-foreground">{c.sub}</p>
-            {typeof c.progress === "number" && (
-              <div className="mt-2.5">
-                <Progress value={c.progress} className="h-1.5" />
-              </div>
-            )}
+      {/* ── Anchor metric — the one dominant element of the view ──────────
+         Total Achievement reads like an order-book line: a big tabular
+         figure, its baseline (the month target), one honest delta and a
+         slim progress rule. Everything else below stays quiet. */}
+      <section
+        aria-label="Month achievement"
+        className="panel rounded-xl border bg-card px-5 py-5 sm:px-6"
+      >
+        <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-muted-foreground">
+              {k.monthLabel} achievement
+            </p>
+            <p className="mt-1 font-mono text-5xl font-semibold leading-none tracking-tight tabular-nums text-foreground">
+              {money(k.achievement)}
+            </p>
+            <p className="mt-2 text-sm text-muted-foreground">
+              <span className="font-semibold text-foreground">{k.achievementPct}%</span> of the{" "}
+              <span className="tabular-nums">{money(k.monthTarget)}</span> target —{" "}
+              <span className={behind ? "text-amber-300" : "text-emerald-300"}>
+                {behind ? `${money(k.awayFromTarget)} still to go` : "target beaten"}
+              </span>
+            </p>
           </div>
-        ))}
-      </div>
+          <div className="flex w-full max-w-64 grow basis-48 flex-col gap-2">
+            <Progress value={achievementPct} className="h-1.5" aria-label={`${k.achievementPct}% of month target`} />
+            <p className="text-xs text-muted-foreground">
+              {achievementPct}% of target · daily pace {money(k.dailyAvgSales)} vs {money(k.fixedDailyTarget)}
+            </p>
+          </div>
+        </div>
+      </section>
 
-      {/* order status chips — one chip style, meaning carried by the dot colour */}
-      <div className="flex flex-wrap items-center gap-2">
+      {/* ── Supporting ledger strip — quiet stats on hairlines, no tiles ──
+         One row covers orders, fresh/repeat sales, the query funnel and the
+         two revenue channels — nothing repeated from the anchor above. */}
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-3">
         {[
-          { icon: PackageCheck, text: `${k.totalOrders} orders this month`, dot: "bg-slate-400" },
-          { text: `${k.deliveredOrders} delivered`, dot: "bg-emerald-400" },
-          { text: `${k.wipOrders} in progress`, dot: "bg-amber-400" },
-          { icon: MessageSquareQuote, text: `${data.funnel.queries} queries handled`, dot: "bg-teal-400" },
-          { icon: Target, text: `${data.funnel.converted} converted (${pct(data.funnel.convRate)})`, dot: "bg-teal-400" },
-          { icon: Coins, text: `${money(data.funnel.queryRevenue + data.funnel.briefRevenue)} from queries & briefs`, dot: "bg-slate-400" },
-        ].map((chip) => (
-          <span
-            key={chip.text}
-            className="inline-flex items-center gap-2 rounded-full border bg-card px-3 py-1.5 text-xs font-medium text-foreground"
-          >
-            <span aria-hidden="true" className={`h-2 w-2 rounded-full ${chip.dot}`} />
-            {chip.text}
-          </span>
+          {
+            label: "Orders this month",
+            value: String(k.totalOrders),
+            sub: `${k.deliveredOrders} delivered · ${k.wipOrders} in progress`,
+            dot: "bg-slate-400",
+          },
+          {
+            label: "Green (fresh) sales",
+            value: money(k.greenSales),
+            sub: "brand-new clients",
+            dot: "bg-emerald-400",
+          },
+          {
+            label: "Repeat orders",
+            value: money(k.repeatOrders),
+            sub: "yellow sales",
+            dot: "bg-amber-400",
+          },
+          {
+            label: "Queries handled",
+            value: String(data.funnel.queries),
+            sub: `${data.funnel.converted} converted (${pct(data.funnel.convRate)})`,
+            dot: "bg-teal-400",
+          },
+          {
+            label: "Query-sourced sales",
+            value: money(data.funnel.queryRevenue),
+            sub: `${data.funnel.queryOrders} orders via Conversion/Query`,
+            dot: "bg-teal-400",
+          },
+          {
+            label: "Brief-sourced sales",
+            value: money(data.funnel.briefRevenue),
+            sub: `${data.funnel.briefOrders} orders via Brief/Invitation`,
+            dot: "bg-teal-400",
+          },
+        ].map((c) => (
+          <div key={c.label} className="bg-card px-5 py-4">
+            <p className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${c.dot}`} />
+              {c.label}
+            </p>
+            <p className="mt-1.5 font-mono text-xl font-semibold tracking-tight tabular-nums text-foreground">
+              {c.value}
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground">{c.sub}</p>
+          </div>
         ))}
       </div>
 
@@ -294,23 +279,8 @@ export default function Overview({ data }: Props) {
         </CardContent>
       </Card>
 
-      {/* funnel mini-strip — same card language as the KPI row */}
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-        {[
-          { label: "Queries handled", value: String(data.funnel.queries), sub: "dashboard sheet tracking" },
-          { label: "Converted", value: String(data.funnel.converted), sub: pct(data.funnel.convRate) + " conversion rate" },
-          { label: "Query-sourced sales", value: money(data.funnel.queryRevenue), sub: data.funnel.queryOrders + " orders via Conversion/Query" },
-          { label: "Brief-sourced sales", value: money(data.funnel.briefRevenue), sub: data.funnel.briefOrders + " orders via Brief/Invitation" },
-        ].map((c) => (
-          <div key={c.label} className="panel lift rounded-xl border bg-card p-3.5">
-            <p className="text-xs font-medium text-muted-foreground">{c.label}</p>
-            <p className="mt-1 text-xl font-bold tracking-tight tabular-nums text-foreground">{c.value}</p>
-            <p className="text-xs text-muted-foreground">{c.sub}</p>
-          </div>
-        ))}
-      </div>
-
-      {/* charts row */}
+      {/* charts row — the subject reads in teal, context stays neutral;
+          values sit on the chart itself, hover only adds detail */}
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader>
@@ -366,27 +336,51 @@ export default function Overview({ data }: Props) {
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Revenue by Platform</CardTitle>
-            <CardDescription>Where the money comes from</CardDescription>
+            <CardDescription>Ranked by revenue — the leader carries the accent</CardDescription>
           </CardHeader>
           <CardContent className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
+            {serviceData.length ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
                   data={serviceData}
-                  dataKey="value"
-                  nameKey="name"
-                  innerRadius={52}
-                  outerRadius={85}
-                  paddingAngle={2}
+                  layout="vertical"
+                  margin={{ top: 0, right: 56, left: 12, bottom: 0 }}
                 >
-                  {serviceData.map((_, i) => (
-                    <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
-                  ))}
-                </Pie>
-                <Tooltip formatter={(v: number) => money(v)} contentStyle={CHART_UI.tooltip} labelStyle={{ color: CHART_UI.tickStrong }} />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
-              </PieChart>
-            </ResponsiveContainer>
+                  <CartesianGrid strokeDasharray="3 3" stroke={CHART_UI.grid} horizontal={false} />
+                  <XAxis type="number" tick={{ fontSize: 11, fill: CHART_UI.tick }} axisLine={false} tickLine={false} />
+                  <YAxis
+                    dataKey="name"
+                    type="category"
+                    width={96}
+                    tick={{ fontSize: 11, fill: CHART_UI.tickStrong }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    cursor={{ fill: CHART_UI.cursor }}
+                    formatter={(v: number) => money(v)}
+                    contentStyle={CHART_UI.tooltip}
+                    labelStyle={{ color: CHART_UI.tickStrong }}
+                  />
+                  <Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={18}>
+                    {serviceData.map((_, i) => (
+                      <Cell key={i} fill={i === 0 ? CHART_UI.sales : "#556274"} />
+                    ))}
+                    <LabelList
+                      dataKey="value"
+                      position="right"
+                      formatter={(v: number) => money(v)}
+                      style={{ fill: CHART_UI.tick, fontSize: 11, fontFamily: "var(--font-geist-mono)" }}
+                    />
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
+                <TrendingUp className="h-6 w-6 text-foreground/20" aria-hidden="true" />
+                No platform revenue recorded yet
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -399,28 +393,34 @@ export default function Overview({ data }: Props) {
           </CardHeader>
           <CardContent className="h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={sourceData} layout="vertical" margin={{ top: 0, right: 16, left: 30, bottom: 0 }}>
+              <BarChart data={sourceData} layout="vertical" margin={{ top: 0, right: 56, left: 30, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={CHART_UI.grid} />
                 <XAxis type="number" tick={{ fontSize: 11, fill: CHART_UI.tick }} axisLine={false} tickLine={false} />
                 <YAxis dataKey="name" type="category" width={110} tick={{ fontSize: 11, fill: CHART_UI.tickStrong }} axisLine={false} tickLine={false} />
                 <Tooltip cursor={{ fill: CHART_UI.cursor }} formatter={(v: number) => money(v)} contentStyle={CHART_UI.tooltip} labelStyle={{ color: CHART_UI.tickStrong }} />
-                <Bar dataKey="value" radius={[0, 6, 6, 0]}>
+                <Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={18}>
                   {sourceData.map((_, i) => (
-                    <Cell key={i} fill={CHART_COLORS[(i + 1) % CHART_COLORS.length]} />
+                    <Cell key={i} fill={i === 0 ? CHART_UI.sales : "#556274"} />
                   ))}
+                  <LabelList
+                    dataKey="value"
+                    position="right"
+                    formatter={(v: number) => money(v)}
+                    style={{ fill: CHART_UI.tick, fontSize: 11, fontFamily: "var(--font-geist-mono)" }}
+                  />
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
           </CardContent>
         </Card>
 
-        {/* AI Insights — the product's one spotlight surface: AI speaks from ink, with a quiet teal glow */}
+        {/* AI Insights — the product's one spotlight surface: AI speaks from ink, with a quiet teal wash */}
         <Card className="spotlight relative overflow-hidden border-teal-400/20 text-foreground lg:col-span-2">
           <CardHeader className="relative">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-400/15 text-teal-300">
-                  <Bot className="h-5 w-5" aria-hidden="true" />
+                  <Activity className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <div>
                   <CardTitle className="text-base text-foreground">AI Insights</CardTitle>
