@@ -41,6 +41,26 @@ export async function setAdminPassword(password: string): Promise<void> {
   await db.adminAuth.create({ data: { passwordHash: hashPassword(password) } });
 }
 
+/**
+ * Change the admin password from the Admin CMS (current password required).
+ * Every OTHER session is wiped, so a leaked password elsewhere can't keep
+ * riding an old cookie — the device that made the change stays signed in.
+ */
+export async function changeAdminPassword(
+  current: string,
+  next: string
+): Promise<"ok" | "no-password" | "wrong-current"> {
+  await ensureSchema();
+  const auth = await db.adminAuth.findFirst();
+  if (!auth) return "no-password";
+  if (!verifyPassword(current, auth.passwordHash)) return "wrong-current";
+  await db.adminAuth.update({ where: { id: auth.id }, data: { passwordHash: hashPassword(next) } });
+  const store = await cookies();
+  const token = store.get(COOKIE_NAME)?.value;
+  await db.adminSession.deleteMany({ where: token ? { token: { not: token } } : {} });
+  return "ok";
+}
+
 export async function createSession(): Promise<void> {
   await ensureSchema();
   const token = crypto.randomBytes(32).toString("hex");

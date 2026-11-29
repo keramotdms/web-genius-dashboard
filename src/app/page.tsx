@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DashboardData } from "@/lib/types";
+import { useAdmin } from "@/hooks/use-admin";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -13,6 +14,7 @@ import {
   LayoutDashboard,
   MessageSquareText,
   RefreshCw,
+  Settings2,
   ShoppingCart,
   Users,
 } from "lucide-react";
@@ -23,6 +25,7 @@ import References from "@/components/dashboard/references";
 import Instructions from "@/components/dashboard/instructions";
 import OrdersManager from "@/components/dashboard/orders-manager";
 import AdminAccess from "@/components/dashboard/admin-access";
+import AdminCms from "@/components/dashboard/admin-cms";
 
 interface ApiResp {
   ok: boolean;
@@ -58,7 +61,18 @@ async function readApi<T>(res: Response): Promise<T & { error?: string }> {
   }
 }
 
+// top-level tabs — "Admin CMS" joins only while an admin session is live
+const TAB_ITEMS = [
+  { v: "overview", icon: LayoutDashboard, label: "Overview" },
+  { v: "orders", icon: ShoppingCart, label: "Orders" },
+  { v: "members", icon: Users, label: "Members & Conversion" },
+  { v: "quotes", icon: FileText, label: "Quotations" },
+  { v: "references", icon: Globe, label: "References" },
+  { v: "messages", icon: MessageSquareText, label: "Instructions & Messages" },
+];
+
 export default function Home() {
+  const admin = useAdmin((s) => s.admin);
   const [data, setData] = useState<DashboardData | null>(null);
   const [syncedAt, setSyncedAt] = useState("");
   const [source, setSource] = useState("");
@@ -114,7 +128,7 @@ export default function Home() {
   const [tab, setTab] = useState("overview");
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get("tab");
-    if (t && ["overview", "orders", "members", "quotes", "references", "messages"].includes(t)) {
+    if (t && ["overview", "orders", "members", "quotes", "references", "messages", "cms"].includes(t)) {
       setTab(t);
     }
   }, []);
@@ -215,14 +229,10 @@ export default function Home() {
             {/* one navigation system: every tab answers the same way — the active one is the accent, nothing else is */}
             <div className="mb-6 overflow-x-auto pb-1">
               <TabsList className="h-auto w-max gap-1 rounded-xl border bg-card p-1 shadow-none">
-                {[
-                  { v: "overview", icon: LayoutDashboard, label: "Overview" },
-                  { v: "orders", icon: ShoppingCart, label: "Orders" },
-                  { v: "members", icon: Users, label: "Members & Conversion" },
-                  { v: "quotes", icon: FileText, label: "Quotations" },
-                  { v: "references", icon: Globe, label: "References" },
-                  { v: "messages", icon: MessageSquareText, label: "Instructions & Messages" },
-                ].map((t) => (
+                {(admin
+                  ? [...TAB_ITEMS, { v: "cms", icon: Settings2, label: "Admin CMS" }]
+                  : TAB_ITEMS
+                ).map((t) => (
                   <TabsTrigger
                     key={t.v}
                     value={t.v}
@@ -253,6 +263,9 @@ export default function Home() {
             </TabsContent>
             <TabsContent value="messages" className="mt-0">
               <Instructions data={data} reload={softReload} />
+            </TabsContent>
+            <TabsContent value="cms" className="mt-0">
+              <AdminCms data={data} reload={softReload} syncedAt={syncedAt} source={source} />
             </TabsContent>
           </Tabs>
         ) : null}

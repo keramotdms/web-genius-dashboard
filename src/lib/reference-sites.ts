@@ -100,6 +100,18 @@ export async function getMergedReferences(sheetRefs: RefSite[]): Promise<RefSite
 }
 
 /**
+ * Remove the manual override for one URL so the site falls back to its
+ * sheet-synced classification (Admin CMS "Library" revert action). Only
+ * touches the override layer — custom sites ARE their own source of truth and
+ * have nothing to revert.
+ */
+export async function clearSiteOverride(url: string): Promise<boolean> {
+  await ensureSchema();
+  const res = await db.siteOverride.deleteMany({ where: { url: url.toLowerCase() } });
+  return res.count > 0;
+}
+
+/**
  * Set platform / website category / business category / labels for one website
  * URL.
  * - if the URL is a stored custom site, its row is updated directly

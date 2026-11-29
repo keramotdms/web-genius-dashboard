@@ -166,6 +166,124 @@ export async function deleteInstructionItem(id: string): Promise<"manual" | "she
   return null;
 }
 
+/* ---------------- edit operations (dashboard-added rows only) ---------------- */
+
+/** edit a dashboard-added quotation template (sheet-synced ones are immutable) */
+export async function updateQuoteTemplate(id: string, title: string, body: string): Promise<Quote | null> {
+  await ensureSchema();
+  const row = await db.quoteTemplate.findUnique({ where: { id } });
+  if (!row) return null;
+  const updated = await db.quoteTemplate.update({ where: { id }, data: { title, body } });
+  return { id: updated.id, title: updated.title, body: updated.body, custom: true };
+}
+
+export interface InstructionItemPatch {
+  section?: string;
+  title?: string;
+  link?: string;
+  note?: string;
+}
+
+/** edit a dashboard-added instruction item (sheet-synced items are immutable) */
+export async function updateInstructionItem(id: string, patch: InstructionItemPatch): Promise<InstructionItem | null> {
+  await ensureSchema();
+  const row = await db.instructionSheetItem.findUnique({ where: { id } });
+  if (!row) return null;
+  const updated = await db.instructionSheetItem.update({
+    where: { id },
+    data: {
+      ...(patch.section !== undefined ? { section: patch.section } : {}),
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.link !== undefined ? { link: patch.link } : {}),
+      ...(patch.note !== undefined ? { note: patch.note } : {}),
+    },
+  });
+  return { id: updated.id, title: updated.title, link: updated.link, note: updated.note || undefined, custom: true };
+}
+
+/* ---------------- admin CMS overview ---------------- */
+
+export interface AdminOverrideRow {
+  url: string;
+  platform: string;
+  websiteCategory: string;
+  businessCategory: string;
+  labels: string[];
+  createdAt: string;
+}
+
+export interface AdminHiddenRow {
+  kind: string;
+  key: string;
+  createdAt: string;
+}
+
+export interface AdminOverview {
+  counts: {
+    customSites: number;
+    overrides: number;
+    customQuotes: number;
+    customInstructions: number;
+    hiddenQuotes: number;
+    hiddenInstructions: number;
+    messages: number;
+  };
+  overrides: AdminOverrideRow[];
+  hidden: AdminHiddenRow[];
+}
+
+/**
+ * One aggregate read for the Admin CMS "System" panel: what lives in the
+ * database on top of the sheet (dashboard rows, manual site fixes, tombstones,
+ * team messages). Everything serialises to plain JSON-safe shapes.
+ */
+export async function getAdminOverview(): Promise<AdminOverview> {
+  await ensureSchema();
+  const [customSites, overrideRows, customQuotes, customInstructions, hiddenQuotes, hiddenInstructions, messages, hiddenRows] =
+    await Promise.all([
+      db.customSite.count(),
+      db.siteOverride.findMany({ orderBy: { createdAt: "desc" } }),
+      db.quoteTemplate.count(),
+      db.instructionSheetItem.count(),
+      db.hiddenSheetItem.count({ where: { kind: "quote" } }),
+      db.hiddenSheetItem.count({ where: { kind: "instruction" } }),
+      db.message.count(),
+      db.hiddenSheetItem.findMany({ orderBy: { createdAt: "desc" } }),
+    ]);
+  return {
+    counts: {
+      customSites,
+      overrides: overrideRows.length,
+      customQuotes,
+      customInstructions,
+      hiddenQuotes,
+      hiddenInstructions,
+      messages,
+    },
+    overrides: overrideRows.map((r) => ({
+      url: r.url,
+      platform: r.platform,
+      websiteCategory: r.websiteCategory,
+      businessCategory: r.businessCategory,
+      labels: r.labels ?? [],
+      createdAt: r.createdAt.toISOString(),
+    })),
+    hidden: hiddenRows.map((r) => ({ kind: r.kind, key: r.key, createdAt: r.createdAt.toISOString() })),
+  };
+}
+
+/* ---------------- restore (un-tombstone) ---------------- */
+
+/**
+ * Remove a tombstone so the sheet-synced item shows up again on the next
+ * re-sync. Used by the Admin CMS "System" panel to undo accidental hides.
+ */
+export async function restoreHiddenItem(key: string): Promise<boolean> {
+  await ensureSchema();
+  const res = await db.hiddenSheetItem.deleteMany({ where: { key } });
+  return res.count > 0;
+}
+
 /**
  * Delete a whole sheet (section):
  *  - manual rows under it are removed
