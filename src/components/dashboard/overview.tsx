@@ -177,7 +177,7 @@ export default function Overview({ data }: Props) {
             label: "Orders this month",
             value: String(k.totalOrders),
             sub: `${k.deliveredOrders} delivered · ${k.wipOrders} in progress`,
-            dot: "bg-slate-400",
+            dot: "bg-chart-3",
           },
           {
             label: "Green (fresh) sales",
@@ -364,7 +364,7 @@ export default function Overview({ data }: Props) {
                   />
                   <Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={18}>
                     {serviceData.map((_, i) => (
-                      <Cell key={i} fill={i === 0 ? CHART_UI.sales : "#52648a"} />
+                      <Cell key={i} fill={i === 0 ? CHART_UI.sales : CHART_UI.barRest} />
                     ))}
                     <LabelList
                       dataKey="value"
@@ -400,7 +400,7 @@ export default function Overview({ data }: Props) {
                 <Tooltip cursor={{ fill: CHART_UI.cursor }} formatter={(v: number) => money(v)} contentStyle={CHART_UI.tooltip} labelStyle={{ color: CHART_UI.tickStrong }} />
                 <Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={18}>
                   {sourceData.map((_, i) => (
-                    <Cell key={i} fill={i === 0 ? CHART_UI.sales : "#52648a"} />
+                    <Cell key={i} fill={i === 0 ? CHART_UI.sales : CHART_UI.barRest} />
                   ))}
                   <LabelList
                     dataKey="value"

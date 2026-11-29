@@ -31,6 +31,8 @@ export const CHART_UI = {
   sales: "#fbbf24",
   targetLine: "#7c8fb0",
   targetBar: "#4a5a80",
+  /** non-lead bars in a two-tone chart (lead = sales amber, rest = steel) */
+  barRest: "#52648a",
   tooltip: {
     backgroundColor: "#0e1728",
     border: "1px solid #24314e",

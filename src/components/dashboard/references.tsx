@@ -288,7 +288,7 @@ function NavCard({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`min-h-[44px] rounded-xl border px-3.5 py-2 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
+      className={`min-h-[44px] rounded-xl border px-3.5 py-2 text-left transition-[color,background-color,border-color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
         active
           ? "border-primary bg-primary text-primary-foreground shadow-sm"
           : dimmed
@@ -424,11 +424,13 @@ export default function References({ data, reload }: { data: DashboardData; relo
   }, []);
   useEffect(() => {
     if (!urlHydrated) return;
-    const sp = new URLSearchParams();
-    if (platform !== "All") sp.set("cms", platform);
-    if (coreCat !== "All") sp.set("core", coreCat);
-    if (subCat !== "All") sp.set("sub", subCat);
-    if (q.trim()) sp.set("q", q.trim());
+    // start from the CURRENT query so params owned by other levels
+    // (?tab= at the top level) survive our rewrite
+    const sp = new URLSearchParams(window.location.search);
+    if (platform !== "All") sp.set("cms", platform); else sp.delete("cms");
+    if (coreCat !== "All") sp.set("core", coreCat); else sp.delete("core");
+    if (subCat !== "All") sp.set("sub", subCat); else sp.delete("sub");
+    if (q.trim()) sp.set("q", q.trim()); else sp.delete("q");
     const search = sp.toString();
     window.history.replaceState(null, "", search ? `?${search}` : window.location.pathname);
   }, [urlHydrated, platform, coreCat, subCat, q]);
@@ -1139,7 +1141,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
           {coreCat === "All" && (
             <div className="space-y-2 pt-2">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                1. CMS card — click korle oi platform er site gulo
+                1 · CMS — pick a platform, its websites show below
               </p>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
                 {platformOptions.map(([p, count]) => (
@@ -1161,7 +1163,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
           {(platform !== "All" || coreCat !== "All") && (
             <div className="space-y-2 pt-1">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                2. Core category — {platform !== "All" ? `${platform === "Other" ? "Custom / Other" : platform} er vitore` : "industry diye khunje"}
+                2 · Core category — {platform !== "All" ? `inside ${platform === "Other" ? "Custom / Other" : platform}` : "browse by industry"}
               </p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                 {coreOptions.map(([c, count]) => (
@@ -1182,7 +1184,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
           {coreCat !== "All" && coreCat !== OUT_OF_THE_BOX && (
             <div className="space-y-2 pt-1">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                3. Sub-category — {shortSubCategory(coreCat)} er vitore exact match
+                3 · Sub-category — exact match inside {shortSubCategory(coreCat)}
               </p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                 {subOptions.map(([s, count]) => (
@@ -1202,7 +1204,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
           {/* Level 4 — big-client labels */}
           <div className="space-y-2 pt-1">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-              4. Labels (big-client hunting)
+              Labels — big-client hunting
             </p>
             <div className="flex flex-wrap gap-2">
               {labelOptions.map(([l, count]) => (

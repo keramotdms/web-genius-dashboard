@@ -109,10 +109,24 @@ export default function Home() {
     };
   }, [load]);
 
-  // jump back to the top when the user switches sections
+  // top-level tab lives in the URL (?tab=) so refresh, share and Back keep
+  // the view — and a shared ?tab=references&cms=Shopify link lands whole
+  const [tab, setTab] = useState("overview");
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get("tab");
+    if (t && ["overview", "orders", "members", "quotes", "references", "messages"].includes(t)) {
+      setTab(t);
+    }
+  }, []);
+
   const onTabChange = (v: string) => {
+    setTab(v);
+    const url = new URL(window.location.href);
+    if (v === "overview") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", v);
+    window.history.replaceState(null, "", url.toString());
+    // jump back to the top when the user switches sections
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
-    void v;
   };
 
   const syncTime = syncedAt ? new Date(syncedAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "";
@@ -197,7 +211,7 @@ export default function Home() {
             <Skeleton className="h-64 rounded-xl" />
           </div>
         ) : data ? (
-          <Tabs defaultValue="overview" onValueChange={onTabChange} className="w-full">
+          <Tabs value={tab} onValueChange={onTabChange} className="w-full">
             {/* one navigation system: every tab answers the same way — the active one is the accent, nothing else is */}
             <div className="mb-6 overflow-x-auto pb-1">
               <TabsList className="h-auto w-max gap-1 rounded-xl border bg-card p-1 shadow-none">
