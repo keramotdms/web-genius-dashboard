@@ -129,7 +129,10 @@ export default function Home() {
       {/* Header — raised graphite surface on a hairline, ink text, one accent */}
       <header className="sticky top-0 z-40 border-b bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/85">
         <div className="relative mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 md:flex-row md:items-center md:justify-between md:py-3.5">
-          <div className="flex items-center gap-3">
+          {/* min-w-0 on this flex item is what lets the subtitle truncate —
+              without it the nowrap text forces the header to 824px at 768
+              and the controls clip off the right edge */}
+          <div className="flex min-w-0 items-center gap-3">
             <div
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-teal-400/30 bg-primary/10 text-base font-bold tracking-tight text-primary"
               aria-hidden="true"

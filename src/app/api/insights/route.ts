@@ -6,6 +6,10 @@ import type { DashboardData } from "@/lib/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+/** Whole-dollar USD with thousands separators — float sums like
+ *  32615.330000000005 must never reach the reader (AI prompt or fallback). */
+const usd = (n: number): string => `$${Math.round(n).toLocaleString("en-US")}`;
+
 export async function POST() {
   // Anchor the whole AI budget at request start: every attempt (Gemini direct
   // AND the OpenRouter fallback) is clamped against this deadline, so the
@@ -17,27 +21,27 @@ export async function POST() {
     const topMembers = data.members.filter((m) => m.achievement > 0).slice(0, 5);
     const serviceSplit = Object.entries(k.byService)
       .sort((a, b) => b[1] - a[1])
-      .map(([p, v]) => `${p}: $${v}`)
+      .map(([p, v]) => `${p}: ${usd(v)}`)
       .join(", ");
     const sourceSplit = Object.entries(k.bySource)
       .sort((a, b) => b[1] - a[1])
-      .map(([p, v]) => `${p}: $${v}`)
+      .map(([p, v]) => `${p}: ${usd(v)}`)
       .join(", ");
 
     const summary = `You are a sales performance analyst for a web development agency (Fiverr-based team selling WordPress/Wix/Shopify website services). Analyze this ${k.monthLabel} snapshot and return EXACTLY 6 insights as plain text bullet lines, each starting with "- ". Rules: each bullet must contain a concrete number from the data; write in a direct, coach-like tone; order them from most to least important; no markdown headers; each bullet max 2 sentences.
 
 DATA:
 Month: ${k.monthLabel}
-Month target: $${k.monthTarget}
-Total achievement: $${k.achievement} (${k.achievementPct}% of target)
-Away from target: $${k.awayFromTarget}
-Green (fresh) sales: $${k.greenSales}; Yellow (repeat) sales: $${k.repeatOrders}
-Daily average sales: $${k.dailyAvgSales} vs fixed daily target $${k.fixedDailyTarget}
+Month target: ${usd(k.monthTarget)}
+Total achievement: ${usd(k.achievement)} (${k.achievementPct}% of target)
+Away from target: ${usd(k.awayFromTarget)}
+Green (fresh) sales: ${usd(k.greenSales)}; Yellow (repeat) sales: ${usd(k.repeatOrders)}
+Daily average sales: ${usd(k.dailyAvgSales)} vs fixed daily target ${usd(k.fixedDailyTarget)}
 Orders: ${k.totalOrders} total, ${k.deliveredOrders} delivered, ${k.wipOrders} WIP
-Query funnel: ${data.funnel.queries} queries handled, ${data.funnel.converted} converted (${Math.round(data.funnel.convRate * 100)}% conversion rate), $${data.funnel.queryRevenue} sales came from Conversion/Query rows and $${data.funnel.briefRevenue} from Brief/Invitation rows
+Query funnel: ${data.funnel.queries} queries handled, ${data.funnel.converted} converted (${Math.round(data.funnel.convRate * 100)}% conversion rate), ${usd(data.funnel.queryRevenue)} sales came from Conversion/Query rows and ${usd(data.funnel.briefRevenue)} from Brief/Invitation rows
 Platform split: ${serviceSplit}
 Source split: ${sourceSplit}
-Top members: ${topMembers.map((m) => `${m.name} $${m.achievement} (${m.orders} orders, ${m.queries} queries, ${m.converted} converted)`).join("; ") || "none yet"}
+Top members: ${topMembers.map((m) => `${m.name} ${usd(m.achievement)} (${m.orders} orders, ${m.queries} queries, ${m.converted} converted)`).join("; ") || "none yet"}
 Days into month covered by data: ${data.daily.length}`;
 
     // The AI chain (Gemini direct → OpenRouter fallback) must ALWAYS fit
@@ -88,14 +92,14 @@ function ruleBasedInsights(data: DashboardData): string {
   const lowPerformers = data.members.filter((m) => m.target > 0 && m.achievement / m.target < 0.2).length;
 
   const lines = [
-    `- Pace check: $${k.achievement} achieved (${pct}% of the $${k.monthTarget} target) with ${data.daily.length} days of data — you are ${pace} the linear pace${behind ? `, and $${k.awayFromTarget} still to go.` : ". Keep the rhythm."}`,
-    `- Daily discipline: averaging $${k.dailyAvgSales}/day vs the fixed $${k.fixedDailyTarget}/day target — ${k.dailyAvgSales >= k.fixedDailyTarget ? "target met, protect this streak" : `need $${(k.fixedDailyTarget - k.dailyAvgSales).toFixed(0)} more per day to stay on track`}.`,
-    `- Query engine: ${data.funnel.queries} queries handled, ${data.funnel.converted} converted (${conv}%), bringing $${data.funnel.queryRevenue} from Conversion/Query rows — ${conv >= 20 ? "conversion is healthy, push query volume" : "conversion needs attention: follow up stalled briefs"}.`,
-    `- Brief channel: $${data.funnel.briefRevenue} came from Brief/Invitation rows — ${data.funnel.briefRevenue > 0 ? "worth nurturing, it converts warm clients" : "untapped so far this month"}.`,
+    `- Pace check: ${usd(k.achievement)} achieved (${pct}% of the ${usd(k.monthTarget)} target) with ${data.daily.length} days of data — you are ${pace} the linear pace${behind ? `, and ${usd(k.awayFromTarget)} still to go.` : ". Keep the rhythm."}`,
+    `- Daily discipline: averaging ${usd(k.dailyAvgSales)}/day vs the fixed ${usd(k.fixedDailyTarget)}/day target — ${k.dailyAvgSales >= k.fixedDailyTarget ? "target met, protect this streak" : `need ${usd(k.fixedDailyTarget - k.dailyAvgSales)} more per day to stay on track`}.`,
+    `- Query engine: ${data.funnel.queries} queries handled, ${data.funnel.converted} converted (${conv}%), bringing ${usd(data.funnel.queryRevenue)} from Conversion/Query rows — ${conv >= 20 ? "conversion is healthy, push query volume" : "conversion needs attention: follow up stalled briefs"}.`,
+    `- Brief channel: ${usd(data.funnel.briefRevenue)} came from Brief/Invitation rows — ${data.funnel.briefRevenue > 0 ? "worth nurturing, it converts warm clients" : "untapped so far this month"}.`,
     top
-      ? `- Top performer: ${top.name} leads with $${top.achievement} (${top.orders} orders, ${top.queries} queries) — share their follow-up playbook with the team.`
+      ? `- Top performer: ${top.name} leads with ${usd(top.achievement)} (${top.orders} orders, ${top.queries} queries) — share their follow-up playbook with the team.`
       : `- No member sales recorded yet — kick off outreach today.`,
-    `- Concentration risk: ${topSource ? `top source is ${topSource[0]} ($${topSource[1]})` : "no source data"} and ${topPlatform ? `top platform is ${topPlatform[0]} ($${topPlatform[1]})` : "no platform data"}${lowPerformers ? `; ${lowPerformers} member(s) are below 20% of target — pair them with stronger closers.` : "."}`,
+    `- Concentration risk: ${topSource ? `top source is ${topSource[0]} (${usd(topSource[1])})` : "no source data"} and ${topPlatform ? `top platform is ${topPlatform[0]} (${usd(topPlatform[1])})` : "no platform data"}${lowPerformers ? `; ${lowPerformers} member(s) are below 20% of target — pair them with stronger closers.` : "."}`,
   ];
   return lines.filter(Boolean).join("\n");
 }

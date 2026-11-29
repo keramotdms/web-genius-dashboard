@@ -1,6 +1,12 @@
-/* Data colours — one muted categorical palette tuned for the dark canvas,
+/* Data colour TOKENS — one muted categorical palette tuned for the dark canvas,
    teal leads. No violet/purple/pink: the page design never wears them
-   (taste rule), and data stays in the same quiet family. */
+   (taste rule), and data stays in the same quiet family.
+   These mirror the CSS tokens in globals.css (--chart-1…5, --border,
+   --muted-foreground, --popover, --card-foreground). They live here as
+   literals on purpose: recharts passes colours as SVG presentation
+   attributes and inline styles, which need concrete values — var() in an
+   attribute is not reliable across browsers. When you retheme globals.css,
+   re-tune this file in the same commit. */
 export const CHART_COLORS = [
   "#2dd4bf", // teal-400 — lead
   "#fbbf24", // amber-400
@@ -74,8 +80,8 @@ const PLATFORM_STYLES: Record<string, string> = {
   WordPress: "bg-cyan-400/10 text-cyan-300 border-cyan-400/25",
   Wix: "bg-orange-400/10 text-orange-300 border-orange-400/25",
   Squarespace: "bg-amber-400/10 text-amber-300 border-amber-400/25",
-  Webflow: "bg-white/[0.06] text-foreground/70 border-white/10",
-  Other: "bg-white/[0.06] text-foreground/70 border-white/10",
+  Webflow: "bg-secondary text-secondary-foreground/70 border-border",
+  Other: "bg-secondary text-secondary-foreground/70 border-border",
 };
 
 export function platformClass(p: string): string {
@@ -89,7 +95,7 @@ export function websiteCategoryClass(t: string): string {
     "Dropshipping / Affiliate Marketing Website": "bg-teal-400/10 text-teal-300 border-teal-400/25",
     "Professional Service-Based Website": "bg-cyan-400/10 text-cyan-300 border-cyan-400/25",
     "Agency (Agency Business-Based) Website": "bg-orange-400/10 text-orange-300 border-orange-400/25",
-    "Corporate / Company Profile Website": "bg-white/[0.06] text-foreground/70 border-white/10",
+    "Corporate / Company Profile Website": "bg-secondary text-secondary-foreground/70 border-border",
     "Portfolio (Personal / Creative) Website": "bg-amber-400/10 text-amber-300 border-amber-400/25",
     "News Portal Website": "bg-rose-400/10 text-rose-300 border-rose-400/25",
     "Blog / Magazine Website": "bg-yellow-400/10 text-yellow-300 border-yellow-400/25",
@@ -100,13 +106,13 @@ export function websiteCategoryClass(t: string): string {
     "Membership / Subscription Website": "bg-orange-400/10 text-orange-300 border-orange-400/25",
     "Booking / Appointment Website": "bg-green-400/10 text-green-300 border-green-400/25",
     "Real Estate / Property Listing Website": "bg-cyan-400/10 text-cyan-300 border-cyan-400/25",
-    "Directory / Listing Website": "bg-white/[0.06] text-foreground/70 border-white/10",
+    "Directory / Listing Website": "bg-secondary text-secondary-foreground/70 border-border",
     "Job Portal Website": "bg-yellow-400/10 text-yellow-300 border-yellow-400/25",
     "Event / Conference Website": "bg-rose-400/10 text-rose-300 border-rose-400/25",
     "Forum / Community Website": "bg-sky-400/10 text-sky-300 border-sky-400/25",
     "Non-Profit / NGO / Charity Website": "bg-lime-400/10 text-lime-300 border-lime-400/25",
   };
-  return map[t] ?? "bg-white/[0.06] text-muted-foreground border-white/10 italic";
+  return map[t] ?? "bg-secondary text-secondary-foreground/70 border-border italic";
 }
 
 /** Badge colors for the big-client hunting labels — flat dark tints, no gradients. */
@@ -116,7 +122,7 @@ export function siteLabelClass(label: string): string {
     "Large Website": "bg-cyan-400/10 text-cyan-300 border-cyan-400/30",
     "High Value Project's Website": "bg-rose-400/10 text-rose-300 border-rose-400/30",
   };
-  return map[label] ?? "bg-white/[0.06] text-foreground/70 border-white/10";
+  return map[label] ?? "bg-secondary text-secondary-foreground/70 border-border";
 }
 
 export function pct(n: number): string {
