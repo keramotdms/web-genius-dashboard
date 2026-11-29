@@ -87,7 +87,7 @@ function orderToForm(o: SalesOrder): FormState {
 function statusClass(s: string): string {
   const t = s.toLowerCase();
   if (t === "delivered") return "bg-emerald-400/10 text-emerald-300 border-emerald-400/25";
-  if (t === "wip") return "bg-amber-400/10 text-amber-300 border-amber-400/25";
+  if (t === "wip") return "bg-sky-400/10 text-sky-300 border-sky-400/25";
   if (t === "cancelled") return "bg-rose-400/10 text-rose-300 border-rose-400/25";
   return "bg-white/[0.06] text-foreground/80 border-white/10";
 }
@@ -286,9 +286,9 @@ export default function OrdersManager({
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
           { label: "Orders", value: String(filtered.length), cls: "text-foreground" },
-          { label: "Revenue", value: money(Math.round(revenue * 10) / 10), cls: "text-emerald-400" },
-          { label: "Delivered", value: String(delivered), cls: "text-teal-400" },
-          { label: "WIP", value: String(wip), cls: "text-amber-400" },
+          { label: "Revenue", value: money(Math.round(revenue * 10) / 10), cls: "text-primary" },
+          { label: "Delivered", value: String(delivered), cls: "text-emerald-400" },
+          { label: "WIP", value: String(wip), cls: "text-sky-400" },
         ].map((s) => (
           <div key={s.label} className="rounded-xl border bg-card p-4">
             <p className="text-xs text-muted-foreground">{s.label}</p>

@@ -195,19 +195,19 @@ export default function Overview({ data }: Props) {
             label: "Queries handled",
             value: String(data.funnel.queries),
             sub: `${data.funnel.converted} converted (${pct(data.funnel.convRate)})`,
-            dot: "bg-teal-400",
+            dot: "bg-sky-400",
           },
           {
             label: "Query-sourced sales",
             value: money(data.funnel.queryRevenue),
             sub: `${data.funnel.queryOrders} orders via Conversion/Query`,
-            dot: "bg-teal-400",
+            dot: "bg-sky-400",
           },
           {
             label: "Brief-sourced sales",
             value: money(data.funnel.briefRevenue),
             sub: `${data.funnel.briefOrders} orders via Brief/Invitation`,
-            dot: "bg-teal-400",
+            dot: "bg-sky-400",
           },
         ].map((c) => (
           <div key={c.label} className="bg-card px-5 py-4">
@@ -279,7 +279,7 @@ export default function Overview({ data }: Props) {
         </CardContent>
       </Card>
 
-      {/* charts row — the subject reads in teal, context stays neutral;
+      {/* charts row — the subject reads in amber (the accent), context stays steel;
           values sit on the chart itself, hover only adds detail */}
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
@@ -364,7 +364,7 @@ export default function Overview({ data }: Props) {
                   />
                   <Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={18}>
                     {serviceData.map((_, i) => (
-                      <Cell key={i} fill={i === 0 ? CHART_UI.sales : "#556274"} />
+                      <Cell key={i} fill={i === 0 ? CHART_UI.sales : "#52648a"} />
                     ))}
                     <LabelList
                       dataKey="value"
@@ -400,7 +400,7 @@ export default function Overview({ data }: Props) {
                 <Tooltip cursor={{ fill: CHART_UI.cursor }} formatter={(v: number) => money(v)} contentStyle={CHART_UI.tooltip} labelStyle={{ color: CHART_UI.tickStrong }} />
                 <Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={18}>
                   {sourceData.map((_, i) => (
-                    <Cell key={i} fill={i === 0 ? CHART_UI.sales : "#556274"} />
+                    <Cell key={i} fill={i === 0 ? CHART_UI.sales : "#52648a"} />
                   ))}
                   <LabelList
                     dataKey="value"
@@ -414,12 +414,12 @@ export default function Overview({ data }: Props) {
           </CardContent>
         </Card>
 
-        {/* AI Insights — the product's one spotlight surface: AI speaks from ink, with a quiet teal wash */}
-        <Card className="spotlight relative overflow-hidden border-teal-400/20 text-foreground lg:col-span-2">
+        {/* AI Insights — the product's one spotlight surface: AI speaks from ink, with a quiet amber wash */}
+        <Card className="spotlight relative overflow-hidden border-primary/20 text-foreground lg:col-span-2">
           <CardHeader className="relative">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-400/15 text-teal-300">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/15 text-primary">
                   <Activity className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <div>
@@ -444,7 +444,7 @@ export default function Overview({ data }: Props) {
           <CardContent className="relative">
             {loadingInsights ? (
               <div className="space-y-2.5">
-                <p className="flex items-center gap-2 text-sm text-teal-300">
+                <p className="flex items-center gap-2 text-sm text-primary">
                   <RefreshCw className="h-3.5 w-3.5 animate-spin" /> AI is analyzing your sales data…
                 </p>
                 {Array.from({ length: 5 }).map((_, i) => (
@@ -455,14 +455,14 @@ export default function Overview({ data }: Props) {
               <ul className="space-y-2.5">
                 {insightLines.map((line, i) => (
                   <li key={i} className="flex gap-2.5 text-sm leading-relaxed text-foreground/85">
-                    <span aria-hidden="true" className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-teal-300" />
+                    <span aria-hidden="true" className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-primary/60" />
                     {line.replace(/^[-•*]\s*/, "")}
                   </li>
                 ))}
               </ul>
             ) : (
               <p className="text-sm text-muted-foreground">
-                Click <span className="font-medium text-teal-300">Regenerate</span> to get a fresh AI analysis of
+                Click <span className="font-medium text-primary">Regenerate</span> to get a fresh AI analysis of
                 your target progress, top members and platform mix.
               </p>
             )}

@@ -208,7 +208,7 @@ export default function Instructions({ data, reload }: { data: DashboardData; re
                       {sec.items.map((item) => (
                         <div
                           key={item.id}
-                          className="group/item flex items-start gap-2 rounded-lg border bg-card p-2.5 transition-colors hover:border-teal-400/50 hover:bg-teal-400/[0.06]"
+                          className="group/item flex items-start gap-2 rounded-lg border bg-card p-2.5 transition-colors hover:border-primary/50 hover:bg-primary/[0.06]"
                         >
                           <a
                             href={item.link || undefined}
@@ -217,15 +217,15 @@ export default function Instructions({ data, reload }: { data: DashboardData; re
                             className="flex min-w-0 flex-1 items-start gap-2"
                           >
                             {item.link ? (
-                              <ExternalLink className="mt-0.5 h-4 w-4 shrink-0 text-foreground/25 group-hover/item:text-teal-300" />
+                              <ExternalLink className="mt-0.5 h-4 w-4 shrink-0 text-foreground/25 group-hover/item:text-primary" />
                             ) : (
                               <StickyNote className="mt-0.5 h-4 w-4 shrink-0 text-foreground/25" />
                             )}
                             <div className="min-w-0">
-                              <p className="text-sm font-medium leading-snug text-foreground group-hover/item:text-teal-300">
+                              <p className="text-sm font-medium leading-snug text-foreground group-hover/item:text-primary">
                                 {item.title}
                               </p>
-                              {item.note && <p className="mt-0.5 text-xs italic text-amber-300/90">{item.note}</p>}
+                              {item.note && <p className="mt-0.5 text-xs italic text-sky-300/90">{item.note}</p>}
                             </div>
                           </a>
                           {admin && (

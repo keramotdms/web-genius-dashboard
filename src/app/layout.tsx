@@ -35,9 +35,9 @@ export const metadata: Metadata = {
   },
 };
 
-/** Matches the dark graphite canvas so mobile browser chrome blends with the page. */
+/** Matches the dark indigo canvas so mobile browser chrome blends with the page. */
 export const viewport: Viewport = {
-  themeColor: "#0a0e14",
+  themeColor: "#0b1122",
 };
 
 export default function RootLayout({

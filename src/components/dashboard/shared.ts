@@ -1,6 +1,7 @@
-/* Data colour TOKENS — one muted categorical palette tuned for the dark canvas,
-   teal leads. No violet/purple/pink: the page design never wears them
-   (taste rule), and data stays in the same quiet family.
+/* Data colour TOKENS — one muted categorical palette tuned for the dark canvas.
+   Amber (the accent) leads because the lead series IS the subject — revenue;
+   the steel-blue family carries context so nothing competes with actions.
+   No violet/purple/pink: the page design never wears them (taste rule).
    These mirror the CSS tokens in globals.css (--chart-1…5, --border,
    --muted-foreground, --popover, --card-foreground). They live here as
    literals on purpose: recharts passes colours as SVG presentation
@@ -8,33 +9,33 @@
    attribute is not reliable across browsers. When you retheme globals.css,
    re-tune this file in the same commit. */
 export const CHART_COLORS = [
-  "#2dd4bf", // teal-400 — lead
-  "#fbbf24", // amber-400
-  "#94a3b8", // slate-400
+  "#fbbf24", // amber-400 — lead (the subject: revenue/sales)
+  "#60a5fa", // blue-400 — context
+  "#8fa3c0", // steel-300
   "#22d3ee", // cyan-400
   "#34d399", // emerald-400
   "#fcd34d", // amber-300
-  "#cbd5e1", // slate-300
-  "#5eead4", // teal-300
+  "#c3d0e8", // steel-200
+  "#7dd3fc", // sky-300
   "#fb923c", // orange-400
   "#67e8f9", // cyan-300
 ];
 
-/* Shared chart chrome for the graphite theme — grid, ticks, tooltip panel.
+/* Shared chart chrome for the Signal theme — grid, ticks, tooltip panel.
    Every chart reads these so all axes and tooltips stay one system. */
 export const CHART_UI = {
-  grid: "#1f2836",
-  tick: "#8b96a5",
-  tickStrong: "#eef2f7",
-  cursor: "#1a2230",
-  sales: "#2dd4bf",
-  targetLine: "#64748b",
-  targetBar: "#3b4757",
+  grid: "#1e2a44",
+  tick: "#9db0d0",
+  tickStrong: "#edf1fa",
+  cursor: "#18233c",
+  sales: "#fbbf24",
+  targetLine: "#7c8fb0",
+  targetBar: "#4a5a80",
   tooltip: {
-    backgroundColor: "#0d121b",
-    border: "1px solid #1f2836",
+    backgroundColor: "#0e1728",
+    border: "1px solid #24314e",
     borderRadius: "10px",
-    color: "#eef2f7",
+    color: "#edf1fa",
     fontSize: "12px",
     boxShadow: "0 8px 24px -8px rgb(0 0 0 / 0.6)",
   },
@@ -92,7 +93,7 @@ export function platformClass(p: string): string {
 export function websiteCategoryClass(t: string): string {
   const map: Record<string, string> = {
     "E-commerce Based (Product Selling) Website": "bg-emerald-400/10 text-emerald-300 border-emerald-400/25",
-    "Dropshipping / Affiliate Marketing Website": "bg-teal-400/10 text-teal-300 border-teal-400/25",
+    "Dropshipping / Affiliate Marketing Website": "bg-sky-400/10 text-sky-300 border-sky-400/25",
     "Professional Service-Based Website": "bg-cyan-400/10 text-cyan-300 border-cyan-400/25",
     "Agency (Agency Business-Based) Website": "bg-orange-400/10 text-orange-300 border-orange-400/25",
     "Corporate / Company Profile Website": "bg-secondary text-secondary-foreground/70 border-border",
@@ -100,7 +101,7 @@ export function websiteCategoryClass(t: string): string {
     "News Portal Website": "bg-rose-400/10 text-rose-300 border-rose-400/25",
     "Blog / Magazine Website": "bg-yellow-400/10 text-yellow-300 border-yellow-400/25",
     "LMS (Learning Management System) Website": "bg-lime-400/10 text-lime-300 border-lime-400/25",
-    "Landing Page Website": "bg-teal-400/10 text-teal-300 border-teal-400/25",
+    "Landing Page Website": "bg-sky-400/10 text-sky-300 border-sky-400/25",
     "Sales Funnel Website": "bg-amber-400/10 text-amber-300 border-amber-400/25",
     "SaaS (Software as a Service) Website": "bg-emerald-400/10 text-emerald-300 border-emerald-400/25",
     "Membership / Subscription Website": "bg-orange-400/10 text-orange-300 border-orange-400/25",

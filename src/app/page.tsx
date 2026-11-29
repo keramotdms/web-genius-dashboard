@@ -126,7 +126,7 @@ export default function Home() {
       >
         Skip to content
       </a>
-      {/* Header — raised graphite surface on a hairline, ink text, one accent */}
+      {/* Header — raised indigo surface on a steel hairline, ink text, one amber accent */}
       <header className="sticky top-0 z-40 border-b bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/85">
         <div className="relative mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 md:flex-row md:items-center md:justify-between md:py-3.5">
           {/* min-w-0 on this flex item is what lets the subtitle truncate —
@@ -134,7 +134,7 @@ export default function Home() {
               and the controls clip off the right edge */}
           <div className="flex min-w-0 items-center gap-3">
             <div
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-teal-400/30 bg-primary/10 text-base font-bold tracking-tight text-primary"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-primary/40 bg-primary text-base font-bold tracking-tight text-primary-foreground"
               aria-hidden="true"
             >
               WG
@@ -162,7 +162,7 @@ export default function Home() {
               className="gap-1.5 border-border bg-background text-muted-foreground"
               title={source}
             >
-              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${refreshing || loading ? "bg-amber-400" : "bg-emerald-400"}`} />
+              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${refreshing || loading ? "bg-sky-400" : "bg-emerald-400"}`} />
               {refreshing ? "Syncing…" : syncTime ? `Synced ${syncTime}` : "Loading…"}
             </Badge>
             <Button size="sm" onClick={() => load(true)} disabled={refreshing}>
@@ -198,7 +198,7 @@ export default function Home() {
           </div>
         ) : data ? (
           <Tabs defaultValue="overview" onValueChange={onTabChange} className="w-full">
-            {/* one navigation system: every tab answers the same way — the active one is the accent */}
+            {/* one navigation system: every tab answers the same way — the active one is the accent, nothing else is */}
             <div className="mb-6 overflow-x-auto pb-1">
               <TabsList className="h-auto w-max gap-1 rounded-xl border bg-card p-1 shadow-none">
                 {[
@@ -213,7 +213,7 @@ export default function Home() {
                     key={t.v}
                     value={t.v}
                     aria-label={t.label}
-                    className="gap-2 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-[color,background-color] hover:bg-white/[0.04] hover:text-foreground data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:shadow-[inset_0_0_0_1px_rgb(45_212_191/0.3)]"
+                    className="gap-2 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-[color,background-color] hover:bg-white/[0.04] hover:text-foreground data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:shadow-[inset_0_0_0_1px_rgb(251_191_36/0.4)]"
                   >
                     <t.icon className="h-4 w-4" />
                     <span className="hidden sm:inline">{t.label}</span>

@@ -71,7 +71,7 @@ export default function AdminAccess() {
       {admin ? (
         <div className="flex items-center gap-1.5">
           <span
-            className="inline-flex items-center gap-1.5 rounded-lg border border-teal-400/30 bg-teal-400/10 px-3 py-1.5 text-xs font-semibold text-teal-300"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/15 px-3 py-1.5 text-xs font-semibold text-primary"
             title="Signed in as admin — management controls are unlocked"
           >
             <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />

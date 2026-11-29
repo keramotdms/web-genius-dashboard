@@ -129,7 +129,7 @@ function Pill({
       className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
         active
           ? "border-primary bg-primary text-primary-foreground"
-          : "border-border bg-card text-muted-foreground hover:border-teal-400/40 hover:text-teal-300"
+          : "border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-primary"
       }`}
     >
       {children}
@@ -239,8 +239,8 @@ function LabelChips({
             aria-pressed={active}
             className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
               active
-                ? "border-amber-400/60 bg-amber-400/15 text-amber-300"
-                : "border-border bg-card text-muted-foreground hover:border-amber-400/40 hover:text-amber-300"
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-primary"
             }`}
           >
             <Tag className="mr-1 inline h-3 w-3" aria-hidden="true" />
@@ -679,7 +679,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
       <Card className="overflow-hidden rounded-xl">
         <div className="spotlight border-b border-border px-6 py-4 text-foreground">
           <div className="flex items-center gap-2.5">
-            <span aria-hidden="true" className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-400/15 text-teal-300">
+            <span aria-hidden="true" className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/15 text-primary">
               <Lightbulb className="h-4 w-4" />
             </span>
             <div>
@@ -717,7 +717,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
           {matches && !finding && (
             <div className="space-y-4 pt-2">
               <div>
-                <p className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-teal-300">
+                <p className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-primary">
                   <Library className="h-4 w-4" /> From your reference library
                 </p>
                 {matches.length ? (
@@ -742,13 +742,13 @@ export default function References({ data, reload }: { data: DashboardData; relo
                                 </Badge>
                               )}
                             </div>
-                            <p className="truncate text-sm font-medium text-foreground group-hover:text-teal-300">
+                            <p className="truncate text-sm font-medium text-foreground group-hover:text-primary">
                               {m.businessCategory || m.category}
                             </p>
                             <p className="truncate text-xs text-muted-foreground">{hostOf(m.url)}</p>
                             {m.reason && <p className="mt-1.5 text-xs italic text-muted-foreground">{m.reason}</p>}
                           </div>
-                          <ExternalLink className="h-4 w-4 shrink-0 text-foreground/25 group-hover:text-teal-300" />
+                          <ExternalLink className="h-4 w-4 shrink-0 text-foreground/25 group-hover:text-primary" />
                         </div>
                       </a>
                     ))}
@@ -772,9 +772,9 @@ export default function References({ data, reload }: { data: DashboardData; relo
                         rel="noreferrer"
                         className="group flex items-start gap-2 rounded-xl border bg-card p-3 transition-shadow hover:shadow-sm"
                       >
-                        <ExternalLink className="mt-0.5 h-4 w-4 shrink-0 text-foreground/25 group-hover:text-teal-300" />
+                        <ExternalLink className="mt-0.5 h-4 w-4 shrink-0 text-foreground/25 group-hover:text-primary" />
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-foreground group-hover:text-teal-300">
+                          <p className="truncate text-sm font-medium text-foreground group-hover:text-primary">
                             {w.name || hostOf(w.url)}
                           </p>
                           {w.snippet && <p className="line-clamp-2 text-xs text-muted-foreground">{w.snippet}</p>}
@@ -796,7 +796,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <CardTitle className="flex items-center gap-2 text-base">
-                <Layers className="h-5 w-5 text-teal-400" /> Reference Library
+                <Layers className="h-5 w-5 text-sky-400" /> Reference Library
               </CardTitle>
               <CardDescription>
                 {data.references.length} example websites — filter by CMS, website category, business name and
@@ -805,7 +805,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               {hasFilters && (
-                <Button size="sm" variant="ghost" onClick={clearAll} className="text-muted-foreground hover:text-teal-300">
+                <Button size="sm" variant="ghost" onClick={clearAll} className="text-muted-foreground hover:text-primary">
                   <X className="mr-1 h-4 w-4" /> Clear filters
                 </Button>
               )}
@@ -830,7 +830,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
                     size="sm"
                     onClick={openImportDialog}
                     variant="outline"
-                    className="border-teal-400/30 text-teal-300 hover:bg-teal-400/10 hover:text-teal-300"
+                    className="border-primary/40 text-primary hover:bg-primary/10 hover:text-primary"
                   >
                     <Upload className="mr-1 h-4 w-4" /> Import CSV
                   </Button>
@@ -930,7 +930,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
         </CardHeader>
         <CardContent>
           <p className="mb-2 text-xs text-muted-foreground">
-            Showing <span className="font-semibold tabular-nums text-teal-300">{Math.min(shownCount, filtered.length)}</span> of{" "}
+            Showing <span className="font-semibold tabular-nums text-foreground">{Math.min(shownCount, filtered.length)}</span> of{" "}
             <span className="tabular-nums">{filtered.length}</span> websites
             {platform !== "All" ? ` in ${platform}` : ""}
             {websiteCat !== "All" ? ` · ${shortWebsiteCategory(websiteCat)}` : ""}
@@ -944,7 +944,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
                 {filtered.slice(0, shownCount).map((r) => (
                   <div
                     key={r.url}
-                    className="group relative flex items-start justify-between gap-2 rounded-lg border bg-card p-2.5 transition-colors hover:border-teal-400/40 hover:bg-teal-400/[0.05]"
+                    className="group relative flex items-start justify-between gap-2 rounded-lg border bg-card p-2.5 transition-colors hover:border-primary/40 hover:bg-primary/[0.05]"
                   >
                     <a
                       href={r.url}
@@ -960,7 +960,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
                           </span>
                         )}
                       </p>
-                      <p className="truncate text-xs text-muted-foreground group-hover:text-teal-300">{hostOf(r.url)}</p>
+                      <p className="truncate text-xs text-muted-foreground group-hover:text-primary">{hostOf(r.url)}</p>
                       {(r.labels ?? []).length > 0 && (
                         <div className="mt-1 flex flex-wrap gap-1">
                           {(r.labels ?? []).map((l) => (
@@ -991,7 +991,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
                             onClick={() => openEditDialog(r)}
                             aria-label={`Change category and labels of ${hostOf(r.url)}`}
                             title="Change category & labels"
-                            className="rounded-full border bg-card p-1.5 text-muted-foreground transition-colors hover:border-teal-400/50 hover:text-teal-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/60"
+                            className="rounded-full border bg-card p-1.5 text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             <Pencil className="h-3 w-3" aria-hidden="true" />
                           </button>
@@ -1008,7 +1008,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
                           </button>
                         )}
                         <span aria-hidden="true">
-                          <ExternalLink className="h-3.5 w-3.5 text-foreground/25 group-hover:text-teal-300" />
+                          <ExternalLink className="h-3.5 w-3.5 text-foreground/25 group-hover:text-primary" />
                         </span>
                       </div>
                     </div>
@@ -1035,7 +1035,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Plus className="h-4 w-4 text-teal-400" /> Add a reference website
+              <Plus className="h-4 w-4 text-sky-400" /> Add a reference website
             </DialogTitle>
             <DialogDescription>
               Paste the URL — CMS, website category and business name are auto-detected, and you can fine-tune
@@ -1101,7 +1101,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Pencil className="h-4 w-4 text-teal-400" /> Edit category & labels
+              <Pencil className="h-4 w-4 text-sky-400" /> Edit category & labels
             </DialogTitle>
             <DialogDescription className="truncate">
               {editSite ? `${editSite.platform} · ${hostOf(editSite.url)}` : ""}
@@ -1140,7 +1140,7 @@ export default function References({ data, reload }: { data: DashboardData; relo
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Upload className="h-4 w-4 text-teal-400" /> Import websites from CSV
+              <Upload className="h-4 w-4 text-sky-400" /> Import websites from CSV
             </DialogTitle>
             <DialogDescription>
               Upload a CSV file (or paste the text) — every website is auto-categorised with CMS, website
@@ -1158,12 +1158,12 @@ export default function References({ data, reload }: { data: DashboardData; relo
                 const f = e.dataTransfer.files?.[0];
                 if (f) setImportFile(f);
               }}
-              className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-teal-400/30 bg-teal-400/[0.06] px-4 py-5 text-center transition-colors hover:border-teal-400/60 hover:bg-teal-400/10"
+              className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-primary/30 bg-primary/[0.06] px-4 py-5 text-center transition-colors hover:border-primary/60 hover:bg-primary/10"
             >
-              <FileSpreadsheet className="h-6 w-6 text-teal-300" />
+              <FileSpreadsheet className="h-6 w-6 text-primary" />
               {importFile ? (
                 <>
-                  <p className="text-sm font-medium text-teal-300">{importFile.name}</p>
+                  <p className="text-sm font-medium text-primary">{importFile.name}</p>
                   <p className="text-xs text-muted-foreground">
                     {(importFile.size / 1024).toFixed(1)} KB — click to choose another file
                   </p>

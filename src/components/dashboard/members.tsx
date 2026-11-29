@@ -60,7 +60,7 @@ function TeamChip({
       className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
         active
           ? "border-primary bg-primary text-primary-foreground shadow-none"
-          : "border-border bg-card text-muted-foreground hover:border-teal-400/40 hover:text-teal-300"
+          : "border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-primary"
       }`}
     >
       {icon}
@@ -165,7 +165,7 @@ export default function Members({ data }: { data: DashboardData }) {
   // funnel visual: counts only (queries = full width, converted proportional)
   const totalRevenueHint = data.kpis.achievement || 1;
   const funnelSteps = [
-    { label: "Queries handled", value: funnel.queries, color: "bg-teal-400", icon: MessageSquareQuote, widthPct: 100 },
+    { label: "Queries handled", value: funnel.queries, color: "bg-sky-400", icon: MessageSquareQuote, widthPct: 100 },
     {
       label: "Converted to orders",
       value: funnel.converted,
@@ -321,12 +321,12 @@ export default function Members({ data }: { data: DashboardData }) {
                       </span>
                     </TableCell>
                     <TableCell>{s.orders}</TableCell>
-                    <TableCell className="font-semibold text-emerald-400">{money(s.revenue)}</TableCell>
+                    <TableCell className="font-semibold text-foreground">{money(s.revenue)}</TableCell>
                     <TableCell>
                       <div className="flex items-center gap-2">
                         <div className="h-1.5 w-16 overflow-hidden rounded-full bg-muted">
                           <div
-                            className="h-full rounded-full bg-teal-400"
+                            className="h-full rounded-full bg-sky-400"
                             style={{ width: `${Math.min(s.pct, 100)}%` }}
                           />
                         </div>
@@ -334,7 +334,7 @@ export default function Members({ data }: { data: DashboardData }) {
                       </div>
                     </TableCell>
                     <TableCell className="text-emerald-400">{s.delivered}</TableCell>
-                    <TableCell className="text-amber-400">{s.wip}</TableCell>
+                    <TableCell className="text-sky-300">{s.wip}</TableCell>
                     <TableCell>{money(s.avg)}</TableCell>
                   </TableRow>
                 ))}
