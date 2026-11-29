@@ -16,7 +16,6 @@ import {
   ShoppingCart,
   Users,
 } from "lucide-react";
-import { money } from "@/components/dashboard/shared";
 import Overview from "@/components/dashboard/overview";
 import Members from "@/components/dashboard/members";
 import Quotes from "@/components/dashboard/quotes";
@@ -150,30 +149,9 @@ export default function Home() {
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             {data && (
-              <>
-                {/* quiet month readout — figures in ink, labels in muted */}
-                <div className="hidden items-center gap-4 rounded-lg border bg-background px-4 py-1.5 md:flex">
-                  <div className="text-right">
-                    <p className="text-[10px] leading-tight text-muted-foreground">Achievement</p>
-                    <p className="text-sm font-semibold tabular-nums">{money(data.kpis.achievement)}</p>
-                  </div>
-                  <div className="h-7 w-px bg-border" />
-                  <div className="text-right">
-                    <p className="text-[10px] leading-tight text-muted-foreground">Queries</p>
-                    <p className="text-sm font-semibold tabular-nums">
-                      {data.funnel.queries} ({Math.round(data.funnel.convRate * 100)}%)
-                    </p>
-                  </div>
-                  <div className="h-7 w-px bg-border" />
-                  <div className="text-right">
-                    <p className="text-[10px] leading-tight text-muted-foreground">Orders</p>
-                    <p className="text-sm font-semibold tabular-nums">{data.kpis.totalOrders}</p>
-                  </div>
-                </div>
-                <Badge variant="outline" className="border-border bg-background text-muted-foreground">
-                  {data.monthLabel}
-                </Badge>
-              </>
+              <Badge variant="outline" className="border-border bg-background text-muted-foreground">
+                {data.monthLabel}
+              </Badge>
             )}
             <AdminAccess />
             <Badge
