@@ -57,9 +57,23 @@ Days into month covered by data: ${data.daily.length}`;
         const text = await geminiText(
           "You are a sharp, encouraging sales analyst. You output only the requested bullet lines.",
           summary,
-          { temperature: 0.4, maxOutputTokens: 800, timeoutMs: 20_000, deadlineMs: AI_DEADLINE },
+          // 4096, not 800: Gemini 3.x flash models think before answering and
+          // the thinking tokens come out of maxOutputTokens — with 800 the
+          // answer was truncated to a single 70-char bullet.
+          { temperature: 0.4, maxOutputTokens: 4096, timeoutMs: 20_000, deadlineMs: AI_DEADLINE },
         );
-        return NextResponse.json({ ok: true, insights: text, mode: "ai" });
+        // Reasoning models can prepend meta chatter ("? Yes. Max 2 sentences?
+        // Yes.") — keep only bullet lines. Fewer than 3 usable bullets means
+        // the output is degraded; the deterministic insights are better.
+        const bullets = text
+          .split("\n")
+          .map((l) => l.trim())
+          .filter((l) => l.startsWith("- ") && l.length > 15);
+        if (bullets.length >= 3) {
+          return NextResponse.json({ ok: true, insights: bullets.join("\n"), mode: "ai" });
+        }
+        aiError = `AI output unusable (${bullets.length}/6 bullets, ${text.length} chars) — using stats mode`;
+        console.error("AI insights degraded:", aiError);
       } catch (e) {
         aiError = (e as Error).message.slice(0, 300);
         console.error("AI insights failed, using rule-based fallback:", e);
