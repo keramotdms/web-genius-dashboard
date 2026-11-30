@@ -1,0 +1,519 @@
+"use client";
+
+/**
+ * Station-Wise Shift Roster — a tab that mirrors the team's roster sheet
+ * app view (Elite Station = emerald/amber cards, Next-Up Station = blue-cyan
+ * gradient cards, Morning/Evening/Night shift badges).
+ *
+ * Read-only by design: the source of truth is the Google Sheet itself. The
+ * sheet's own app can edit shifts because it runs inside the sheet (Apps
+ * Script bridge); this tab syncs from the published sheet instead, so
+ * edits happen on the sheet and appear here on the next sync.
+ */
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { RosterApiResponse, RosterShift, RosterStation } from "@/lib/roster";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Building2,
+  ChevronDown,
+  ChevronUp,
+  Layers,
+  Lock,
+  Moon,
+  RefreshCw,
+  Search,
+  Sun,
+  Sunset,
+  Users,
+} from "lucide-react";
+
+/* ---------------------------------------------------------------- */
+/* shift styling (matches the sheet app view)                        */
+/* ---------------------------------------------------------------- */
+
+function shiftBadgeClass(shift: RosterShift): string {
+  if (shift === "Morning") {
+    return "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-800";
+  }
+  if (shift === "Evening") {
+    return "bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-200 dark:border-indigo-800";
+  }
+  return "bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600";
+}
+
+function ShiftIcon({ shift, className }: { shift: RosterShift; className?: string }) {
+  if (shift === "Morning") return <Sun className={`h-3.5 w-3.5 text-amber-600 dark:text-amber-400 ${className ?? ""}`} />;
+  if (shift === "Evening") return <Sunset className={`h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 ${className ?? ""}`} />;
+  return <Moon className={`h-3.5 w-3.5 text-slate-600 dark:text-slate-300 ${className ?? ""}`} />;
+}
+
+function GroupShiftButton({
+  active,
+  onClick,
+  activeClass,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  activeClass: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
+        active
+          ? activeClass
+          : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/* ---------------------------------------------------------------- */
+/* station card                                                      */
+/* ---------------------------------------------------------------- */
+
+function StationCard({
+  station,
+  visibleMembers,
+  visitorMode,
+  isProfilesOpen,
+  onToggleProfiles,
+}: {
+  station: RosterStation;
+  visibleMembers: RosterStation["assignedMembers"];
+  visitorMode: boolean;
+  isProfilesOpen: boolean;
+  onToggleProfiles: () => void;
+}) {
+  const isElite = station.group === "Elite Station";
+  return (
+    <div
+      className={`flex flex-col overflow-hidden rounded-xl bg-card transition-all ${
+        isElite
+          ? "border-2 border-emerald-700/30 shadow-md shadow-emerald-950/5 dark:border-emerald-500/30"
+          : "border-2 border-blue-500/40 shadow-lg shadow-blue-500/10 ring-1 ring-cyan-400/20 dark:border-blue-400/40 dark:ring-cyan-400/30"
+      }`}
+    >
+      {/* gradient header — identical in light and dark mode */}
+      <div
+        className={`flex items-center justify-between px-5 py-3.5 ${
+          isElite
+            ? "border-b-2 border-amber-400 bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900"
+            : "border-b-2 border-cyan-300 bg-gradient-to-r from-blue-700 via-blue-600 to-cyan-600"
+        }`}
+      >
+        <div>
+          <span
+            className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wider ${
+              isElite
+                ? "border border-amber-400/40 bg-amber-400/20 text-amber-300"
+                : "border border-cyan-300/40 bg-cyan-400/20 text-cyan-100"
+            }`}
+          >
+            {station.group}
+          </span>
+          <h2 className="mt-1 text-lg font-bold text-white">{station.stationName}</h2>
+        </div>
+      </div>
+
+      <div className="flex-1 space-y-3 p-5">
+        {/* 3/3 shift rule badge */}
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-medium ${
+            station.isRuleValid
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+              : "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+          }`}
+        >
+          <span>
+            Members: {station.memberCount}/3
+          </span>
+          <span>
+            {station.isRuleValid
+              ? "3/3 Shifts Covered"
+              : station.missingShifts.length > 0
+                ? `Missing: ${station.missingShifts.join(", ")}`
+                : "Duplicate shift assigned"}
+          </span>
+        </div>
+
+        {visibleMembers.length === 0 ? (
+          <div className="text-sm italic text-muted-foreground">Ei filter-e kono member nei.</div>
+        ) : (
+          visibleMembers.map((member) => (
+            <div
+              key={member.key}
+              className="flex flex-col justify-between gap-2 rounded-lg border border-border bg-muted/40 p-3 transition-colors hover:bg-muted sm:flex-row sm:items-center"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="truncate text-sm font-medium text-foreground">{member.name}</span>
+                {member.isFemale && (
+                  <span className="shrink-0 rounded-full bg-pink-100 px-2 py-0.5 text-[11px] font-medium text-pink-800 dark:bg-pink-950/60 dark:text-pink-200">
+                    Girl
+                  </span>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <div
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold ${shiftBadgeClass(
+                    member.shift
+                  )}`}
+                  title={
+                    member.persistedShift
+                      ? "Shift set on the sheet"
+                      : "Shift auto-assigned (not pinned on the sheet)"
+                  }
+                >
+                  <ShiftIcon shift={member.shift} />
+                  {member.shift}
+                </div>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Profiles & CMS — hidden for visitors, collapsible otherwise */}
+      {station.profiles.length > 0 && (
+        <div
+          className={
+            isElite
+              ? "border-t border-emerald-200/70 bg-emerald-50/40 dark:border-emerald-800/60 dark:bg-emerald-950/20"
+              : "border-t border-blue-200/70 bg-sky-50/40 dark:border-blue-800/60 dark:bg-sky-950/20"
+          }
+        >
+          {visitorMode ? (
+            <div className="flex w-full select-none items-center justify-between px-5 py-2.5 text-xs font-medium text-muted-foreground">
+              <span className="flex items-center gap-1.5">
+                <Lock className="h-3.5 w-3.5" />
+                Profiles &amp; CMS (Hidden for visitors)
+              </span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onToggleProfiles}
+              aria-expanded={isProfilesOpen}
+              className={`flex w-full items-center justify-between px-5 py-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+                isElite
+                  ? "text-emerald-900 hover:text-emerald-700 dark:text-emerald-200 dark:hover:text-emerald-100"
+                  : "text-blue-900 hover:text-blue-700 dark:text-blue-200 dark:hover:text-blue-100"
+              }`}
+            >
+              <span className="flex items-center gap-1.5">
+                <Layers className="h-3.5 w-3.5" />
+                Profiles &amp; CMS ({station.profiles.length})
+              </span>
+              {isProfilesOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            </button>
+          )}
+          {!visitorMode && isProfilesOpen && (
+            <div className="space-y-2.5 px-5 pb-3.5">
+              <span className="text-[11px] font-medium text-muted-foreground">Profile list &amp; tags</span>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {station.profiles.map((p, idx) => (
+                  <div key={`${station.id}-${idx}`} className="rounded-md border border-border bg-card px-2.5 py-1.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate font-medium text-foreground">{p.profile}</span>
+                        {p.tag && (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
+                            {p.tag}
+                          </span>
+                        )}
+                      </div>
+                      <span className="shrink-0 text-muted-foreground">{p.cms || "—"}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- */
+/* main tab                                                          */
+/* ---------------------------------------------------------------- */
+
+type GroupFilter = "ALL" | "Elite Station" | "Next-Up Station";
+type ShiftFilter = "ALL" | RosterShift;
+
+export default function Roster() {
+  const [payload, setPayload] = useState<RosterApiResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+
+  const [groupFilter, setGroupFilter] = useState<GroupFilter>("ALL");
+  const [shiftFilter, setShiftFilter] = useState<ShiftFilter>("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [visitorMode, setVisitorMode] = useState(false);
+  const [expandedProfiles, setExpandedProfiles] = useState<Record<string, boolean>>({});
+
+  const load = useCallback(async (refresh = false) => {
+    if (refresh) setRefreshing(true);
+    else setLoading(true);
+    try {
+      const res = await fetch("/api/roster", { cache: "no-store" });
+      const json = (await res.json()) as RosterApiResponse;
+      if (!json.ok) throw new Error(json.error ?? "Roster sync failed");
+      setPayload(json);
+      setError("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Roster sync failed");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const stations = payload?.stations ?? [];
+
+  // group + shift + search filter (member / profile / station name)
+  const filteredStations = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return stations
+      .filter((st) => {
+        if (groupFilter !== "ALL" && st.group !== groupFilter) return false;
+        if (shiftFilter !== "ALL" && !st.assignedMembers.some((m) => m.shift === shiftFilter)) return false;
+        if (q) {
+          const matchMember = st.assignedMembers.some((m) => m.name.toLowerCase().includes(q));
+          const matchProfile =
+            !visitorMode && st.profiles.some((p) => p.profile.toLowerCase().includes(q) || p.cms.toLowerCase().includes(q));
+          const matchStation = st.stationName.toLowerCase().includes(q);
+          return matchMember || matchProfile || matchStation;
+        }
+        return true;
+      })
+      .map((st) => ({
+        ...st,
+        visibleMembers: st.assignedMembers.filter((m) => {
+          if (shiftFilter !== "ALL" && m.shift !== shiftFilter) return false;
+          if (q) {
+            const matchStation = st.stationName.toLowerCase().includes(q);
+            const matchProfile =
+              !visitorMode && st.profiles.some((p) => p.profile.toLowerCase().includes(q) || p.cms.toLowerCase().includes(q));
+            if (!matchStation && !matchProfile) {
+              return m.name.toLowerCase().includes(q);
+            }
+          }
+          return true;
+        }),
+      }));
+  }, [stations, groupFilter, shiftFilter, searchQuery, visitorMode]);
+
+  const stats = payload?.stats;
+  const syncTime = payload?.syncedAt
+    ? new Date(payload.syncedAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
+    : "";
+
+  const toggleProfiles = (stationId: string) =>
+    setExpandedProfiles((prev) => ({ ...prev, [stationId]: !prev[stationId] }));
+
+  return (
+    <div className="space-y-6">
+      {/* header card */}
+      <div className="flex flex-col justify-between gap-4 rounded-xl border bg-card p-5 shadow-sm md:flex-row md:items-center">
+        <div>
+          <h2 className="flex items-center gap-2 text-xl font-bold tracking-tight text-foreground md:text-2xl">
+            <Building2 className="h-6 w-6 text-indigo-600 dark:text-indigo-400" />
+            Station-Wise Shift Roster
+          </h2>
+          <p className="mt-1 text-xs text-muted-foreground md:text-sm">
+            Live-synced from the team roster sheet — shifts are edited on the sheet and land here on sync.
+            {syncTime ? ` Last synced ${syncTime}.` : ""}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setVisitorMode((prev) => !prev);
+              setExpandedProfiles({});
+            }}
+            aria-pressed={visitorMode}
+            title="Visitor mode-e profile name hide thakbe"
+            className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
+              visitorMode
+                ? "border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
+                : "border-transparent bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+            }`}
+          >
+            {visitorMode ? (
+              <Lock className="h-4 w-4 text-amber-700 dark:text-amber-300" />
+            ) : (
+              <Lock className="h-4 w-4 text-slate-600 dark:text-slate-300" />
+            )}
+            {visitorMode ? "Visitor Mode: ON" : "Visitor Mode"}
+          </button>
+          <Button size="sm" variant="outline" onClick={() => load(true)} disabled={refreshing}>
+            <RefreshCw className={`mr-1 h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+            {refreshing ? "Syncing…" : "Refresh"}
+          </Button>
+        </div>
+      </div>
+
+      {/* stale / error banner */}
+      {payload?.stale && payload.error && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+          {payload.error}
+        </div>
+      )}
+      {error && !payload && (
+        <div className="rounded-lg border border-destructive/50 bg-destructive/10 px-4 py-2.5 text-xs font-medium text-destructive">
+          {error}
+          <button type="button" onClick={() => load(true)} className="ml-2 underline underline-offset-2">
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* stat cards */}
+      {loading && !payload ? (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <Skeleton key={i} className="h-[76px] rounded-xl" />
+          ))}
+        </div>
+      ) : (
+        stats && (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            <div className="rounded-xl border bg-card p-4 shadow-sm">
+              <div className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Total Stations</div>
+              <div className="mt-1 text-2xl font-bold text-foreground">{stats.totalStations}</div>
+            </div>
+            <div className="rounded-xl border bg-card p-4 shadow-sm">
+              <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                <Users className="h-3.5 w-3.5" />
+                Total Members
+              </div>
+              <div className="mt-1 text-2xl font-bold text-foreground">{stats.totalMembers}</div>
+            </div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 shadow-sm dark:border-amber-800 dark:bg-amber-950/40">
+              <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-amber-800 dark:text-amber-200">
+                <Sun className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                Morning Shift
+              </div>
+              <div className="mt-1 text-2xl font-bold text-amber-900 dark:text-amber-100">{stats.morning}</div>
+            </div>
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 shadow-sm dark:border-indigo-800 dark:bg-indigo-950/40">
+              <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-indigo-800 dark:text-indigo-200">
+                <Sunset className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                Evening Shift
+              </div>
+              <div className="mt-1 text-2xl font-bold text-indigo-900 dark:text-indigo-100">{stats.evening}</div>
+            </div>
+            <div className="col-span-2 rounded-xl border border-slate-300 bg-slate-100 p-4 shadow-sm sm:col-span-1 dark:border-slate-600 dark:bg-slate-800/60">
+              <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                <Moon className="h-3.5 w-3.5 text-slate-600 dark:text-slate-300" />
+                Night Shift
+              </div>
+              <div className="mt-1 text-2xl font-bold text-slate-900 dark:text-slate-50">{stats.night}</div>
+            </div>
+          </div>
+        )
+      )}
+
+      {/* filter bar */}
+      {!loading && stations.length > 0 && (
+        <div className="flex flex-col justify-between gap-4 rounded-xl border bg-card p-4 shadow-sm lg:flex-row lg:items-center">
+          <div className="flex flex-wrap items-center gap-2">
+            <GroupShiftButton
+              active={groupFilter === "ALL"}
+              onClick={() => setGroupFilter("ALL")}
+              activeClass="bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
+            >
+              Shob Station
+            </GroupShiftButton>
+            <GroupShiftButton
+              active={groupFilter === "Elite Station"}
+              onClick={() => setGroupFilter("Elite Station")}
+              activeClass="border border-amber-400/60 bg-emerald-800 text-amber-300 shadow-sm"
+            >
+              Elite Station
+            </GroupShiftButton>
+            <GroupShiftButton
+              active={groupFilter === "Next-Up Station"}
+              onClick={() => setGroupFilter("Next-Up Station")}
+              activeClass="bg-gradient-to-r from-blue-600 to-cyan-500 text-white shadow-md shadow-blue-500/25"
+            >
+              Next-Up Station
+            </GroupShiftButton>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {(["ALL", "Morning", "Evening", "Night"] as ShiftFilter[]).map((sh) => (
+              <GroupShiftButton
+                key={sh}
+                active={shiftFilter === sh}
+                onClick={() => setShiftFilter(sh)}
+                activeClass="bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
+              >
+                {sh !== "ALL" && <ShiftIcon shift={sh} />}
+                {sh === "ALL" ? "Shob Shift" : sh}
+              </GroupShiftButton>
+            ))}
+          </div>
+          <div className="relative w-full lg:w-64">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Member, profile, station..."
+              className="pl-9"
+              aria-label="Search roster"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* station grid */}
+      {loading && !payload ? (
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-72 rounded-xl" />
+          ))}
+        </div>
+      ) : filteredStations.length === 0 ? (
+        <div className="rounded-xl border bg-card p-10 text-center text-muted-foreground">
+          Kono station ba member pawa jayni.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+          {filteredStations.map((station) => (
+            <StationCard
+              key={station.id}
+              station={station}
+              visibleMembers={station.visibleMembers}
+              visitorMode={visitorMode}
+              isProfilesOpen={!!expandedProfiles[station.id]}
+              onToggleProfiles={() => toggleProfiles(station.id)}
+            />
+          ))}
+        </div>
+      )}
+
+      <p className="text-center text-xs text-muted-foreground">
+        Ekta station-e 3 jon — Morning, Evening, Night. Shift badlatte hole roster sheet-e kore niben; dashboard-e
+        porer sync e update chole ashbe.
+      </p>
+    </div>
+  );
+}

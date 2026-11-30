@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
+  CalendarClock,
   FileText,
   Globe,
   LayoutDashboard,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 import Overview from "@/components/dashboard/overview";
 import Members from "@/components/dashboard/members";
+import Roster from "@/components/dashboard/roster";
 import Quotes from "@/components/dashboard/quotes";
 import References from "@/components/dashboard/references";
 import Instructions from "@/components/dashboard/instructions";
@@ -67,6 +69,7 @@ const TAB_ITEMS = [
   { v: "overview", icon: LayoutDashboard, label: "Overview" },
   { v: "orders", icon: ShoppingCart, label: "Orders" },
   { v: "members", icon: Users, label: "Members & Conversion" },
+  { v: "roster", icon: CalendarClock, label: "Roster" },
   { v: "quotes", icon: FileText, label: "Quotations" },
   { v: "references", icon: Globe, label: "References" },
   { v: "messages", icon: MessageSquareText, label: "Instructions & Messages" },
@@ -129,7 +132,7 @@ export default function Home() {
   const [tab, setTab] = useState("overview");
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get("tab");
-    if (t && ["overview", "orders", "members", "quotes", "references", "messages", "cms"].includes(t)) {
+    if (t && ["overview", "orders", "members", "roster", "quotes", "references", "messages", "cms"].includes(t)) {
       setTab(t);
     }
   }, []);
@@ -256,6 +259,9 @@ export default function Home() {
             </TabsContent>
             <TabsContent value="members" className="mt-0">
               <Members data={data} />
+            </TabsContent>
+            <TabsContent value="roster" className="mt-0">
+              <Roster />
             </TabsContent>
             <TabsContent value="quotes" className="mt-0">
               <Quotes data={data} reload={softReload} />

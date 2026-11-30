@@ -1,0 +1,293 @@
+/**
+ * Station-Wise Shift Roster — parser + auto-assign engine.
+ *
+ * Data source: the team's roster sheet is published to the web
+ * (docs.google.com/spreadsheets/d/e/2PACX-…/pubhtml). Google's published
+ * pages embed the grid as a base64-encoded JSON payload; /api/roster
+ * extracts it and feeds the raw grid to this module.
+ *
+ * Grid layout (col indexes are 0-based, matching the sheet):
+ *   Elite Station   → members col 0, profile col 1, CMS col 2, station col 3
+ *   Next-Up Station → members col 5, profile col 6, CMS col 7, station col 8
+ * Members live in ONE cell, newline separated, optionally tagged with a
+ * persisted shift: "Md. Keramot Ali (Night)\nJubeyar". Profiles carry an
+ * optional bracket tag: "zerobyte_ [RDP]".
+ */
+
+export type RosterShift = "Morning" | "Evening" | "Night";
+
+export const ALL_SHIFTS: RosterShift[] = ["Morning", "Evening", "Night"];
+const FEMALE_SHIFTS: RosterShift[] = ["Morning", "Evening"];
+
+/** Names matched here get Morning/Evening only (female team members). */
+export const FEMALE_KEYWORDS = [
+  "kaniz",
+  "fatema",
+  "srabonti",
+  "diba",
+  "tashiba",
+  "sharna",
+  "cathrina",
+  "sanjida",
+  "autri",
+];
+
+export function isFemaleName(name: string): boolean {
+  const lower = (name || "").toLowerCase();
+  return FEMALE_KEYWORDS.some((kw) => lower.includes(kw));
+}
+
+export interface RawMemberEntry {
+  name: string;
+  persistedShift: RosterShift | null;
+}
+
+export interface RawProfileEntry {
+  profile: string;
+  tag: string;
+}
+
+export interface RosterProfile extends RawProfileEntry {
+  cms: string;
+}
+
+/** One station as stored on the sheet — no computed fields yet. */
+export interface ParsedStation {
+  id: string;
+  group: string;
+  stationName: string;
+  rowIndex: number;
+  lastRowIndex: number;
+  members: RawMemberEntry[];
+  profiles: RosterProfile[];
+}
+
+/** Station after shift assignment — what the UI renders. */
+export interface RosterMember {
+  name: string;
+  key: string;
+  isFemale: boolean;
+  shift: RosterShift;
+  persistedShift: RosterShift | null;
+}
+
+export interface RosterStation extends ParsedStation {
+  assignedMembers: RosterMember[];
+  memberCount: number;
+  missingShifts: RosterShift[];
+  isRuleValid: boolean;
+}
+
+export interface RosterStats {
+  totalStations: number;
+  totalMembers: number;
+  morning: number;
+  evening: number;
+  night: number;
+}
+
+export interface RosterApiResponse {
+  ok: boolean;
+  syncedAt: string;
+  /** "sheet" = live fetch, "memory" = last good payload in this instance, "snapshot" = bundled copy */
+  source: "sheet" | "memory" | "snapshot";
+  stale: boolean;
+  error?: string;
+  stations: RosterStation[];
+  stats: RosterStats;
+}
+
+/* ------------------------------------------------------------------ */
+/* Raw grid payload shape (Google published-sheet JSON)                */
+/* ------------------------------------------------------------------ */
+
+export type GridCell = string | number | null | undefined;
+
+export interface GridRow {
+  index_: number;
+  row: GridCell[];
+}
+
+export interface GridSheet {
+  data: GridRow[];
+}
+
+export type GridPayload = GridSheet[];
+
+/** Cells are strings on the sheet; numbers/nulls render as empty text. */
+function sval(v: GridCell): string {
+  return typeof v === "string" ? v : "";
+}
+
+/** "Name (Night)" → persisted shift; plain text → null. */
+export function parseMemberEntry(raw: string): RawMemberEntry {
+  const trimmed = (raw || "").trim();
+  const match = trimmed.match(/^(.*?)\s*\((Morning|Evening|Night)\)$/i);
+  if (match) {
+    const shiftCap = match[2].charAt(0).toUpperCase() + match[2].slice(1).toLowerCase();
+    return { name: match[1].trim(), persistedShift: shiftCap as RosterShift };
+  }
+  return { name: trimmed, persistedShift: null };
+}
+
+export function formatMemberEntry(name: string, shift: RosterShift | null): string {
+  return shift ? `${name} (${shift})` : name;
+}
+
+/** "zerobyte_ [RDP]" → tag; plain text → no tag. */
+export function parseProfileEntry(raw: string): RawProfileEntry {
+  const trimmed = (raw || "").trim();
+  const match = trimmed.match(/^(.*?)\s*\[([^\]]+)\]$/);
+  if (match) {
+    return { profile: match[1].trim(), tag: match[2].trim() };
+  }
+  return { profile: trimmed, tag: "" };
+}
+
+/* ------------------------------------------------------------------ */
+/* Station extraction — faithful port of the sheet's own app view      */
+/* ------------------------------------------------------------------ */
+
+interface GroupCols {
+  groupName: string;
+  memberCol: number;
+  profileCol: number;
+  cmsCol: number;
+  stationCol: number;
+}
+
+const GROUPS: GroupCols[] = [
+  { groupName: "Elite Station", memberCol: 0, profileCol: 1, cmsCol: 2, stationCol: 3 },
+  { groupName: "Next-Up Station", memberCol: 5, profileCol: 6, cmsCol: 7, stationCol: 8 },
+];
+
+export function parseStations(grid: GridPayload | null | undefined): ParsedStation[] {
+  const sheet = grid == null ? undefined : grid[0];
+  if (!sheet || !Array.isArray(sheet.data)) return [];
+  const rows = sheet.data;
+  const stations: ParsedStation[] = [];
+
+  const extractGroup = (g: GroupCols) => {
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i]?.row || [];
+      const stationVal = sval(r[g.stationCol]);
+      const normalizedStation = stationVal.trim().toLowerCase();
+      const normalizedMember = sval(r[g.memberCol]).trim().toLowerCase();
+      // a real station row: "Station - N" in the station col, not a header
+      if (
+        normalizedStation.startsWith("station") &&
+        normalizedStation !== "station" &&
+        normalizedMember !== "member"
+      ) {
+        const rawMembers = sval(r[g.memberCol]);
+        const members = rawMembers
+          .split("\n")
+          .map((m) => m.trim())
+          .filter(Boolean)
+          .map(parseMemberEntry);
+
+        // profile rows run until the next station / the next "Member" header
+        const profiles: RosterProfile[] = [];
+        let lastRowIndex = rows[i].index_;
+        for (let j = i; j < rows.length; j++) {
+          const pr = rows[j]?.row || [];
+          const nextStation = sval(pr[g.stationCol]).trim().toLowerCase();
+          const nextHeader = sval(pr[g.memberCol]).trim();
+          if (j > i && (nextStation || nextHeader === "Member")) break;
+          lastRowIndex = rows[j].index_;
+          const prof = sval(pr[g.profileCol]);
+          const cms = sval(pr[g.cmsCol]);
+          if (prof || cms) {
+            const parsedProf = parseProfileEntry(prof);
+            profiles.push({
+              profile: parsedProf.profile,
+              tag: parsedProf.tag,
+              cms: cms.trim(),
+            });
+          }
+        }
+
+        stations.push({
+          id: `${g.groupName}-${stationVal.trim()}-${i}`,
+          group: g.groupName,
+          stationName: stationVal.trim(),
+          rowIndex: rows[i].index_,
+          lastRowIndex,
+          members,
+          profiles,
+        });
+      }
+    }
+  };
+
+  for (const g of GROUPS) extractGroup(g);
+  return stations;
+}
+
+/* ------------------------------------------------------------------ */
+/* Shift auto-assignment                                               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Rule: every station runs 3 members on Morning/Evening/Night. Members with
+ * a persisted shift keep it; the rest fill the open slots — females first
+ * into Morning/Evening. A station is "valid" when 3 members cover all 3
+ * shifts.
+ */
+export function computeRoster(stations: ParsedStation[]): RosterStation[] {
+  return stations.map((st) => {
+    const usedShifts = new Set(st.members.map((m) => m.persistedShift).filter(Boolean));
+    let femaleIdx = 0;
+    let maleIdx = 0;
+    const assignedMembers: RosterMember[] = st.members.map(({ name, persistedShift }) => {
+      const key = `${st.id}::${name}`;
+      const isFemale = isFemaleName(name);
+      let shift = persistedShift;
+      if (!shift) {
+        if (isFemale) {
+          const availableFemale = FEMALE_SHIFTS.find((s) => !usedShifts.has(s));
+          shift = availableFemale || FEMALE_SHIFTS[femaleIdx % FEMALE_SHIFTS.length];
+          femaleIdx += 1;
+        } else {
+          const availableMale = ALL_SHIFTS.find((s) => !usedShifts.has(s));
+          shift = availableMale || ALL_SHIFTS[maleIdx % ALL_SHIFTS.length];
+          maleIdx += 1;
+        }
+        usedShifts.add(shift);
+      }
+      return { name, key, isFemale, shift, persistedShift };
+    });
+
+    const coveredShifts = new Set(assignedMembers.map((m) => m.shift));
+    const missingShifts = ALL_SHIFTS.filter((s) => !coveredShifts.has(s));
+    const memberCount = assignedMembers.length;
+    const isRuleValid = memberCount === 3 && missingShifts.length === 0;
+
+    return { ...st, assignedMembers, memberCount, missingShifts, isRuleValid };
+  });
+}
+
+export function computeStats(stations: RosterStation[]): RosterStats {
+  let totalMembers = 0;
+  let morning = 0;
+  let evening = 0;
+  let night = 0;
+  for (const st of stations) {
+    for (const m of st.assignedMembers) {
+      totalMembers += 1;
+      if (m.shift === "Morning") morning += 1;
+      else if (m.shift === "Evening") evening += 1;
+      else night += 1;
+    }
+  }
+  return { totalStations: stations.length, totalMembers, morning, evening, night };
+}
+
+/** Parse a raw grid payload into the full UI-ready station list. */
+export function buildRoster(grid: GridPayload | null | undefined): {
+  stations: RosterStation[];
+  stats: RosterStats;
+} {
+  const stations = computeRoster(parseStations(grid));
+  return { stations, stats: computeStats(stations) };
+}
