@@ -608,6 +608,9 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
                           )}
                         </span>
                       </TableCell>
+                      <TableCell className="tabular-nums text-muted-foreground">
+                        {m.hasTarget ? money(m.target) : "—"}
+                      </TableCell>
                       <TableCell className="font-semibold tabular-nums text-emerald-400">{money(m.achievement)}</TableCell>
                       <TableCell className="tabular-nums text-lime-400">{money(m.green)}</TableCell>
                       <TableCell className="tabular-nums text-amber-400">{money(m.yellow)}</TableCell>
