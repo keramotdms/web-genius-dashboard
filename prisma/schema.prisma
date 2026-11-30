@@ -118,6 +118,22 @@ model RosterShiftOverride {
   @@unique([stationKey, memberName])
 }
 
+// Admin-managed member list edits for the Individual Performance section.
+// kind "removed": laid-off / resigned member — hidden from every list, and
+//   their orders stop counting toward KPIs (same rules as the built-in
+//   blocklist). Survives every sheet re-sync.
+// kind "added": member added by hand from the dashboard — always listed even
+//   before the sheet knows them; their performance fills in automatically as
+//   soon as orders/targets exist for the name.
+// nameKey is the normalized name (normKey) so "Md. X" and "Md X" are one row.
+model MemberListChange {
+  id        String   @id @default(cuid())
+  kind      String
+  name      String
+  nameKey   String   @unique
+  createdAt DateTime @default(now())
+}
+
 // Sales orders — the single source of truth for the dashboard.
 // Seeded from the Google Sheet on first run; afterwards edited from the
 // Orders tab. "Sync from Sheet" replaces sheet-origin rows and keeps

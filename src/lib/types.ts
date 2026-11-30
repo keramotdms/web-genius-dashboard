@@ -149,6 +149,12 @@ export interface DashboardData {
   daily: DailyPoint[];
   kpis: Kpis;
   members: MemberPerf[];
+  /** normalized names the manager removed — the UI keeps static placeholder
+      chips (CMS roster) from re-listing them; names only, nothing sensitive */
+  removedKeys?: string[];
+  /** true when the requesting browser has a valid admin session — drives the
+      manage-members controls on the Individual Performance section */
+  isAdmin?: boolean;
   quotes: Quote[];
   references: RefSite[];
   guide: GuideRow[];

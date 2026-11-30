@@ -1,6 +1,7 @@
 import { db, ensureSchema } from "./db";
 import { getDashboardData, getDashboardDataForOrders } from "./sheet-data";
 import { filterRemovedRows } from "./cms-team";
+import { loadMemberListEdits, type MemberListEdits } from "./member-list";
 import type { DashboardData, SalesOrder } from "./types";
 
 const DB_SOURCE = "Dashboard database (editable)";
@@ -86,12 +87,18 @@ function toSalesOrder(r: {
 
 export async function getDbOrders(): Promise<SalesOrder[]> {
   await ensureSchema();
-  const rows = await db.order.findMany({
-    orderBy: [{ date: "desc" }, { createdAt: "desc" }],
-  });
+  const [rows, edits] = await Promise.all([
+    db.order.findMany({
+      orderBy: [{ date: "desc" }, { createdAt: "desc" }],
+    }),
+    loadMemberListEdits(),
+  ]);
   // removed members never surface — not in the Orders tab, not in the
   // dashboard payload, not in the auto-sync signature comparison.
-  return filterRemovedRows(rows.map(toSalesOrder));
+  return filterRemovedRows(
+    rows.map(toSalesOrder),
+    edits.removedKeys
+  );
 }
 
 /**
@@ -153,6 +160,7 @@ function buildSeedRow(o: SalesOrder, id: string) {
  * while rows added from the dashboard UI (origin = "ui") are always kept.
  */
 export async function loadDashboardData(force = false): Promise<DashboardData> {
+  const edits = await loadMemberListEdits();
   const sheetData = await getDashboardData(force);
   let orders = await getDbOrdersSafe();
   if (orders.length === 0) {
@@ -205,7 +213,7 @@ export async function loadDashboardData(force = false): Promise<DashboardData> {
     }
   }
 
-  const data = await getDashboardDataForOrders(orders, false);
+  const data = await getDashboardDataForOrders(orders, false, edits);
   return { ...data, source: DB_SOURCE };
 }
 

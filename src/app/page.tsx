@@ -258,7 +258,7 @@ export default function Home() {
               <OrdersManager data={data} reload={softReload} />
             </TabsContent>
             <TabsContent value="members" className="mt-0">
-              <Members data={data} />
+              <Members data={data} reload={softReload} />
             </TabsContent>
             <TabsContent value="roster" className="mt-0">
               <Roster />

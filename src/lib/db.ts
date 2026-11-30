@@ -206,6 +206,22 @@ export function ensureSchema(): Promise<void> {
         "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
       )`)
       await db.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "RosterShiftOverride_stationKey_memberName_key" ON "RosterShiftOverride" ("stationKey", "memberName")`)
+      await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "MemberListChange" (
+        "id" TEXT PRIMARY KEY,
+        "kind" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "nameKey" TEXT NOT NULL UNIQUE,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`)
+      // The two members the manager removed before this table existed become
+      // seeded rows, so they show up in the admin manage list and can be
+      // restored from there if the decision ever changes.
+      await db.$executeRawUnsafe(
+        `INSERT INTO "MemberListChange" ("id", "kind", "name", "nameKey")
+         VALUES ('mlc_seed_md_rifat_hossain', 'removed', 'Md Rifat Hossain', 'md rifat hossain'),
+                ('mlc_seed_minal_mridha_nayan', 'removed', 'Minal Mridha Nayan', 'minal mridha nayan')
+         ON CONFLICT ("nameKey") DO NOTHING`,
+      )
       await migrateLegacySiteCategories()
     })().catch((e) => {
       // allow a retry on the next request if bootstrap failed

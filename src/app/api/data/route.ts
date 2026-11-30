@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { loadDashboardData } from "@/lib/orders-store";
 import { getMergedReferences } from "@/lib/reference-sites";
 import { getMergedInstructions, getMergedQuotes } from "@/lib/admin-content";
+import { isAdmin } from "@/lib/admin-auth";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -27,6 +28,9 @@ export async function GET(req: NextRequest) {
       references,
       quotes,
       instructions,
+      // server-computed admin state — drives the manage-members controls on
+      // the Individual Performance section (roster does the same via /api/roster)
+      isAdmin: await isAdmin(),
     };
     return NextResponse.json({
       ok: true,

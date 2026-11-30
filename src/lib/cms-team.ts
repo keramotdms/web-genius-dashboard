@@ -41,25 +41,37 @@ export function normKey(s: string): string {
 }
 
 /**
- * Members removed from the team at the manager's request. They stay out of
- * every dashboard surface — member lists, KPIs, the Orders tab and the CMS
- * filter — even though their old sheet rows keep coming back with every
- * "Sync from Sheet" (the sheet itself is not editable from here).
+ * Members removed from the team at the manager's request. Seeded into the
+ * MemberListChange table on first boot (so they show up in the admin manage
+ * list and can be restored from there) and kept here as the built-in
+ * fallback: if the database is ever unreachable, these names stay hidden
+ * rather than flashing back onto the dashboard.
  * Matching is punctuation tolerant via normKey, so "Md. Rifat Hossain"
- * (sheet spelling) hits the same blocklist entry as "Md Rifat Hossain".
+ * (sheet spelling) hits the same entry as "Md Rifat Hossain".
  */
 export const REMOVED_MEMBERS: string[] = ["Md Rifat Hossain", "Minal Mridha Nayan"];
 
 const REMOVED_KEYS = new Set(REMOVED_MEMBERS.map(normKey));
 
-/** True if this person was removed from the team and must not appear anywhere. */
-export function isRemovedMember(name: string): boolean {
-  return REMOVED_KEYS.has(normKey(name));
+/** Built-in removed keys — the fallback used when the DB edit list can't load. */
+export function builtInRemovedKeys(): Set<string> {
+  return new Set(REMOVED_KEYS);
 }
 
-/** Drop orders/targets belonging to removed members from any row list. */
-export function filterRemovedRows<T extends { employee?: string; name?: string }>(rows: T[]): T[] {
-  return rows.filter((r) => !(r.employee && isRemovedMember(r.employee)) && !(r.name && isRemovedMember(r.name)));
+/**
+ * Drop orders/targets belonging to any name in `removedKeys` (normalized via
+ * normKey) from any row list. The key set comes from the admin-managed
+ * MemberListChange table (see member-list.ts) — the effective blocklist.
+ */
+export function filterRemovedRows<T extends { employee?: string; name?: string }>(
+  rows: T[],
+  removedKeys: ReadonlySet<string>
+): T[] {
+  return rows.filter(
+    (r) =>
+      !(r.employee && removedKeys.has(normKey(r.employee))) &&
+      !(r.name && removedKeys.has(normKey(r.name)))
+  );
 }
 
 const CMS_KEYS = new Set(CMS_SALES_TEAM.map(normKey));

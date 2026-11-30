@@ -13,7 +13,8 @@ import type {
   SourceStat,
 } from "./types";
 import { classifySite } from "./site-taxonomy";
-import { isRemovedMember, filterRemovedRows } from "./cms-team";
+import { filterRemovedRows } from "./cms-team";
+import { loadMemberListEdits, type MemberListEdits } from "./member-list";
 
 const SHEET_ID = "1g2J_pA9F2Tn9nSreafvia3cbRoDRONYJwFW_RruWRPo";
 const GOOGLE_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=xlsx`;
@@ -515,12 +516,13 @@ const isBriefSrc = (s: string) => /brief|invitation/i.test(s);
  * Used both with the sheet's own orders and with database-backed orders, so
  * every KPI/member/funnel number always reflects the active order list.
  */
-function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[]): DashboardData {
-  // removed members (manager decision) never reach any KPI, member row or
-  // order list — this filter covers both the sheet view and the DB view, and
+function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: MemberListEdits): DashboardData {
+  // Admin-managed member list (Individual Performance): removed members never
+  // reach any KPI, member row or order list, and hand-added members are always
+  // listed. This filter covers both the sheet view and the DB view, and
   // because the returned payload carries the filtered list, "Sync from Sheet"
-  // imports the sheet WITHOUT these people's rows too.
-  const activeOrders = filterRemovedRows(orders);
+  // imports the sheet WITHOUT removed members' rows too.
+  const activeOrders = filterRemovedRows(orders, edits.removedKeys);
   const byService: Record<string, number> = {};
   const bySource: Record<string, number> = {};
   const byStatus: Record<string, number> = {};
@@ -579,7 +581,7 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[]): DashboardDat
   // member performance: targets from dashboard table joined with orders by name
   const perf = new Map<string, MemberPerf>();
   for (const [key, t] of p.memberTargets) {
-    if (isRemovedMember(key)) continue; // removed member — no target row either
+    if (edits.removedKeys.has(key)) continue; // removed member — no target row either
     const name = key.replace(/\b\w/g, (ch) => ch.toUpperCase());
     perf.set(key, {
       name,
@@ -640,6 +642,44 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[]): DashboardDat
       perf.set(key, m);
     }
   }
+
+  // members added by hand from the dashboard (Individual Performance) are
+  // always listed, even before the sheet knows them. If orders/targets exist
+  // for the name (exact or close spelling) the real row is already in `perf`
+  // and fills in automatically — only genuinely unknown names get a zero row.
+  if (edits.addedNames.length) {
+    const perfKeys = [...perf.keys()];
+    for (const added of edits.addedNames) {
+      const aKey = added.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+      if (!aKey || edits.removedKeys.has(aKey)) continue;
+      const hasData = perfKeys.some((k) => {
+        const pKey = k.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+        if (pKey === aKey) return true;
+        // tolerate a missing "Md." / surname part, but only for long-enough
+        // keys so short fragments can't falsely match several members
+        return aKey.length >= 6 && (pKey.includes(aKey) || aKey.includes(pKey));
+      });
+      if (hasData) continue;
+      perf.set(aKey, {
+        name: added,
+        target: 0,
+        achievement: 0,
+        green: 0,
+        yellow: 0,
+        gap: 0,
+        orders: 0,
+        queries: 0,
+        converted: 0,
+        convRatio: 0,
+        hasTarget: false,
+        queryOrders: 0,
+        queryRevenue: 0,
+        briefOrders: 0,
+        briefRevenue: 0,
+        placeholder: true,
+      });
+    }
+  }
   const members = [...perf.values()]
     .map((m) => {
       m.gap = Math.round((m.target - m.achievement) * 10) / 10;
@@ -697,6 +737,9 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[]): DashboardDat
     daily,
     kpis,
     members,
+    // normalized removed names — the Members UI keeps its static CMS
+    // placeholder chips from re-listing them (names only, nothing sensitive)
+    removedKeys: [...edits.removedKeys],
     quotes: p.quotes,
     references: p.references,
     guide: p.guide,
@@ -727,20 +770,27 @@ async function getParsed(force = false): Promise<ParsedWorkbook> {
 
 /** Dashboard assembled from the sheet's own orders (used as the baseline/seed). */
 export async function getDashboardData(force = false): Promise<DashboardData> {
-  const p = await getParsed(force);
-  return computeDashboard(p, p.sheetOrders);
+  const [p, edits] = await Promise.all([getParsed(force), loadMemberListEdits()]);
+  return computeDashboard(p, p.sheetOrders, edits);
 }
 
 /** Raw sheet orders — used by the "Sync from Sheet" import. */
 export async function getSheetOrders(force = false): Promise<SalesOrder[]> {
-  const p = await getParsed(force);
-  return filterRemovedRows(p.sheetOrders);
+  const [p, edits] = await Promise.all([getParsed(force), loadMemberListEdits()]);
+  return filterRemovedRows(p.sheetOrders, edits.removedKeys);
 }
 
 /** Dashboard recomputed with a custom (database-backed) orders list. */
-export async function getDashboardDataForOrders(orders: SalesOrder[], force = false): Promise<DashboardData> {
-  const p = await getParsed(force);
-  return computeDashboard(p, orders);
+export async function getDashboardDataForOrders(
+  orders: SalesOrder[],
+  force = false,
+  edits?: MemberListEdits
+): Promise<DashboardData> {
+  const [p, resolvedEdits] = await Promise.all([
+    getParsed(force),
+    edits ? Promise.resolve(edits) : loadMemberListEdits(),
+  ]);
+  return computeDashboard(p, orders, resolvedEdits);
 }
 
 /** Sheet-based dashboard, warm cache preferred (legacy helper used by AI routes). */

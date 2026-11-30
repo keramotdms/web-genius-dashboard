@@ -2,10 +2,13 @@
 
 import { useMemo, useState } from "react";
 import type { DashboardData, MemberPerf } from "@/lib/types";
+import type { MemberChangeRow } from "@/lib/member-list";
 import { CMS_SALES_TEAM, isCmsSalesMember, normKey } from "@/lib/cms-team";
 import { useTheme } from "@/hooks/use-theme";
 import { getChartColors, getChartUI, money, pct } from "@/components/dashboard/shared";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import {
@@ -36,6 +39,9 @@ import {
   Send,
   Target,
   TrendingUp,
+  Undo2,
+  UserMinus,
+  UserPlus,
   UsersRound,
 } from "lucide-react";
 
@@ -70,7 +76,7 @@ function TeamChip({
   );
 }
 
-export default function Members({ data }: { data: DashboardData }) {
+export default function Members({ data, reload }: { data: DashboardData; reload?: () => void | Promise<void> }) {
   const { theme } = useTheme();
   const chart = getChartUI(theme);
   const chartColors = getChartColors(theme);
@@ -78,12 +84,82 @@ export default function Members({ data }: { data: DashboardData }) {
   const [asc, setAsc] = useState(false);
   const [teamFilter, setTeamFilter] = useState<TeamFilter>("all");
   const funnel = data.funnel;
+  const isAdmin = !!data.isAdmin;
+  const removedKeys = useMemo(() => new Set(data.removedKeys ?? []), [data.removedKeys]);
+
+  // ── admin: manage members (add / remove) ──
+  const [manageOpen, setManageOpen] = useState(false);
+  const [changes, setChanges] = useState<MemberChangeRow[] | null>(null);
+  const [newName, setNewName] = useState("");
+  const [busy, setBusy] = useState("");
+  const [manageError, setManageError] = useState("");
+
+  const loadChanges = async () => {
+    try {
+      const res = await fetch("/api/admin/members", { cache: "no-store" });
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error || "Failed to load changes");
+      setChanges(json.changes as MemberChangeRow[]);
+    } catch (e) {
+      setManageError(e instanceof Error ? e.message : "Failed to load changes");
+    }
+  };
+
+  const toggleManage = () => {
+    const next = !manageOpen;
+    setManageOpen(next);
+    setManageError("");
+    if (next && !changes) void loadChanges();
+  };
+
+  const memberAction = async (body: Record<string, unknown>, busyKey: string) => {
+    setBusy(busyKey);
+    setManageError("");
+    try {
+      const res = await fetch("/api/admin/members", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error || "Failed to update the member list");
+      setNewName("");
+      await loadChanges();
+      await reload?.();
+    } catch (e) {
+      setManageError(e instanceof Error ? e.message : "Failed to update the member list");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const undoChange = async (nameKey: string, busyKey: string) => {
+    setBusy(busyKey);
+    setManageError("");
+    try {
+      const res = await fetch(`/api/admin/members?nameKey=${encodeURIComponent(nameKey)}`, { method: "DELETE" });
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error || "Failed to undo");
+      await loadChanges();
+      await reload?.();
+    } catch (e) {
+      setManageError(e instanceof Error ? e.message : "Failed to undo");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const addedByAdmin = (changes ?? []).filter((c) => c.kind === "added");
+  const removedByAdmin = (changes ?? []).filter((c) => c.kind === "removed");
 
   // CMS roster members that have no rows in the sheet yet — shown as zero rows
-  // in the CMS view so the manager still sees the full team list
+  // in the CMS view so the manager still sees the full team list. Members the
+  // admin removed (laid off / resigned) are kept out of the placeholders too.
   const cmsPlaceholders = useMemo<MemberPerf[]>(() => {
     const known = new Set(data.members.map((m) => normKey(m.name)));
-    return CMS_SALES_TEAM.filter((listed) => !known.has(normKey(listed))).map((listed) => ({
+    return CMS_SALES_TEAM.filter(
+      (listed) => !known.has(normKey(listed)) && !removedKeys.has(normKey(listed))
+    ).map((listed) => ({
       name: listed,
       target: 0,
       achievement: 0,
@@ -101,7 +177,7 @@ export default function Members({ data }: { data: DashboardData }) {
       briefRevenue: 0,
       placeholder: true,
     }));
-  }, [data.members]);
+  }, [data.members, removedKeys]);
 
   const visibleMembers = useMemo(
     () => (teamFilter === "cms" ? [...data.members.filter((m) => isCmsSalesMember(m.name)), ...cmsPlaceholders] : data.members),
@@ -155,6 +231,7 @@ export default function Members({ data }: { data: DashboardData }) {
     { key: null, label: "Queries" },
     { key: null, label: "Query Sales" },
     { key: "convRatio", label: "Conv." },
+    ...(isAdmin ? [{ key: null as SortKey | null, label: "" }] : []),
   ];
 
   const toggleSort = (key: SortKey | null) => {
@@ -377,12 +454,113 @@ export default function Members({ data }: { data: DashboardData }) {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Individual Performance</CardTitle>
-          <CardDescription>
-            {teamFilter === "cms" ? `CMS Sales Team · ` : ""}
-            showing {sorted.length} of {data.members.length} members &middot; click a column header to sort &middot;
-            queries &amp; conversion come from the dashboard sheet, query sales are computed from order rows
-          </CardDescription>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <CardTitle className="text-base">Individual Performance</CardTitle>
+              <CardDescription>
+                {teamFilter === "cms" ? `CMS Sales Team · ` : ""}
+                showing {sorted.length} of {data.members.length} members &middot; click a column header to sort &middot;
+                queries &amp; conversion come from the dashboard sheet, query sales are computed from order rows
+              </CardDescription>
+            </div>
+            {isAdmin && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={toggleManage}
+                aria-expanded={manageOpen}
+                className="gap-1.5"
+              >
+                <UsersRound className="h-4 w-4" aria-hidden="true" />
+                {manageOpen ? "Close manage panel" : "Manage members"}
+              </Button>
+            )}
+          </div>
+
+          {/* ── admin-only: add / remove members ── */}
+          {isAdmin && manageOpen && (
+            <div className="mt-4 space-y-3 rounded-lg border bg-accent/40 p-4">
+              <form
+                className="flex flex-wrap items-center gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (newName.trim() && !busy) void memberAction({ action: "add", name: newName }, "add");
+                }}
+              >
+                <Input
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="New member name — e.g. Md Rakib Hossain"
+                  aria-label="New member name"
+                  maxLength={80}
+                  className="h-9 w-full sm:w-72"
+                />
+                <Button type="submit" size="sm" className="h-9 gap-1.5" disabled={!newName.trim() || !!busy}>
+                  <UserPlus className="h-4 w-4" aria-hidden="true" />
+                  {busy === "add" ? "Adding…" : "Add member"}
+                </Button>
+                <p className="w-full text-[11px] text-muted-foreground">
+                  Added members show up instantly — zero row until the sheet has data for the name, then their real
+                  target &amp; sales appear automatically.
+                </p>
+              </form>
+
+              {manageError && <p className="text-xs font-medium text-rose-400">{manageError}</p>}
+
+              {changes && (
+                <div className="space-y-2">
+                  {addedByAdmin.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-semibold text-muted-foreground">Added by you:</span>
+                      {addedByAdmin.map((c) => (
+                        <span
+                          key={c.nameKey}
+                          className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 text-xs"
+                        >
+                          {c.name}
+                          <button
+                            type="button"
+                            aria-label={`Remove ${c.name} from the list again`}
+                            disabled={busy === `undo-${c.nameKey}`}
+                            onClick={() => void undoChange(c.nameKey, `undo-${c.nameKey}`)}
+                            className="rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <Undo2 className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {removedByAdmin.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-semibold text-muted-foreground">Removed (laid off / resigned):</span>
+                      {removedByAdmin.map((c) => (
+                        <span
+                          key={c.nameKey}
+                          className="inline-flex items-center gap-1 rounded-full border border-rose-400/30 bg-rose-400/10 px-2.5 py-1 text-xs text-rose-300"
+                        >
+                          {c.name}
+                          <button
+                            type="button"
+                            aria-label={`Restore ${c.name} to the team`}
+                            disabled={busy === `undo-${c.nameKey}`}
+                            onClick={() => void undoChange(c.nameKey, `undo-${c.nameKey}`)}
+                            className="rounded-full p-0.5 text-rose-300/80 transition-colors hover:bg-rose-400/20 hover:text-rose-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <Undo2 className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        </span>
+                      ))}
+                      <span className="text-[11px] text-muted-foreground">
+                        hover the undo icon to bring someone back — their numbers return as-is
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </CardHeader>
         <CardContent>
           {/* native overflow container with sticky header — reliable clipping */}
@@ -430,7 +608,6 @@ export default function Members({ data }: { data: DashboardData }) {
                           )}
                         </span>
                       </TableCell>
-                      <TableCell className="tabular-nums">{m.hasTarget ? money(m.target) : "—"}</TableCell>
                       <TableCell className="font-semibold tabular-nums text-emerald-400">{money(m.achievement)}</TableCell>
                       <TableCell className="tabular-nums text-lime-400">{money(m.green)}</TableCell>
                       <TableCell className="tabular-nums text-amber-400">{money(m.yellow)}</TableCell>
@@ -477,6 +654,30 @@ export default function Members({ data }: { data: DashboardData }) {
                           "—"
                         )}
                       </TableCell>
+                      {isAdmin && (
+                        <TableCell className="w-10">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-muted-foreground hover:text-rose-400"
+                            aria-label={`Remove ${m.name} — laid off or resigned`}
+                            title={`Remove ${m.name} (their orders stop counting)`}
+                            disabled={busy === `row-${m.name}`}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Remove ${m.name} from the member list?\n\nTheir rows disappear from the dashboard and their orders stop counting. You can restore them anytime from Manage members.`
+                                )
+                              ) {
+                                void memberAction({ action: "remove", name: m.name }, `row-${m.name}`);
+                              }
+                            }}
+                          >
+                            <UserMinus className="h-3.5 w-3.5" aria-hidden="true" />
+                          </Button>
+                        </TableCell>
+                      )}
                     </TableRow>
                   );
                 })}
