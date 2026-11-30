@@ -7,6 +7,7 @@
  */
 import { readFileSync } from "node:fs";
 import {
+  applyProfilePrivacy,
   buildRoster,
   computeRoster,
   isFemaleName,
@@ -106,6 +107,28 @@ check("stats: night", stats.night, 9);
 check("empty grid safe", parseStations(null).length, 0);
 check("bad shape safe", parseStations([] as GridPayload).length, 0);
 check("garbage rows safe", parseStations([{ data: [{ index_: 0, row: [null] }] }] as GridPayload).length, 0);
+
+/* ---------- profile privacy (admin-only) ---------- */
+
+const full = buildRoster(grid).stations;
+const totalProfiles = full.reduce((n, s) => n + s.profiles.length, 0);
+check("privacy: full payload carries profiles", totalProfiles > 0, true);
+
+const hidden = applyProfilePrivacy(full, false);
+check("privacy: hidden strips every profile list", hidden.stations.every((s) => s.profiles.length === 0), true);
+check("privacy: hidden flag false", hidden.profilesVisible, false);
+check("privacy: members stay visible", hidden.stations.reduce((n, s) => n + s.assignedMembers.length, 0), 28);
+check("privacy: station count untouched", hidden.stations.length, 10);
+check(
+  "privacy: profile counts preserved for locked UI",
+  hidden.stations.every((s) => s.profileCount === full.find((f) => f.id === s.id)!.profiles.length),
+  true
+);
+
+const shown = applyProfilePrivacy(full, true);
+check("privacy: admin sees profiles", shown.stations.reduce((n, s) => n + s.profiles.length, 0), totalProfiles);
+check("privacy: admin flag true", shown.profilesVisible, true);
+check("privacy: strip does not mutate input", full.reduce((n, s) => n + s.profiles.length, 0), totalProfiles);
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

@@ -5,14 +5,22 @@
  * app view (Elite Station = emerald/amber cards, Next-Up Station = blue-cyan
  * gradient cards, Morning/Evening/Night shift badges).
  *
+ * Two hard rules:
+ * 1. The station cards always render in the reference "sheet look" — white
+ *    body, mint/sky tints, colored badges — independent of the dashboard
+ *    theme, so they look exactly like the sheet app in light AND dark mode.
+ * 2. Profiles & CMS are admin-only. The server strips profile names for
+ *    anyone without an admin session; the UI shows a locked row instead.
+ *
  * Read-only by design: the source of truth is the Google Sheet itself. The
  * sheet's own app can edit shifts because it runs inside the sheet (Apps
  * Script bridge); this tab syncs from the published sheet instead, so
  * edits happen on the sheet and appear here on the next sync.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RosterApiResponse, RosterShift, RosterStation } from "@/lib/roster";
+import { useAdmin } from "@/hooks/use-admin";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -31,23 +39,23 @@ import {
 } from "lucide-react";
 
 /* ---------------------------------------------------------------- */
-/* shift styling (matches the sheet app view)                        */
+/* shift styling (matches the sheet app view — always light)         */
 /* ---------------------------------------------------------------- */
 
 function shiftBadgeClass(shift: RosterShift): string {
   if (shift === "Morning") {
-    return "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-800";
+    return "bg-amber-50 text-amber-800 border-amber-200";
   }
   if (shift === "Evening") {
-    return "bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-200 dark:border-indigo-800";
+    return "bg-indigo-50 text-indigo-800 border-indigo-200";
   }
-  return "bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600";
+  return "bg-slate-100 text-slate-800 border-slate-300";
 }
 
 function ShiftIcon({ shift, className }: { shift: RosterShift; className?: string }) {
-  if (shift === "Morning") return <Sun className={`h-3.5 w-3.5 text-amber-600 dark:text-amber-400 ${className ?? ""}`} />;
-  if (shift === "Evening") return <Sunset className={`h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 ${className ?? ""}`} />;
-  return <Moon className={`h-3.5 w-3.5 text-slate-600 dark:text-slate-300 ${className ?? ""}`} />;
+  if (shift === "Morning") return <Sun className={`h-3.5 w-3.5 text-amber-600 ${className ?? ""}`} />;
+  if (shift === "Evening") return <Sunset className={`h-3.5 w-3.5 text-indigo-600 ${className ?? ""}`} />;
+  return <Moon className={`h-3.5 w-3.5 text-slate-600 ${className ?? ""}`} />;
 }
 
 function GroupShiftButton({
@@ -78,18 +86,20 @@ function GroupShiftButton({
 }
 
 /* ---------------------------------------------------------------- */
-/* station card                                                      */
+/* station card — always renders in the reference sheet look         */
 /* ---------------------------------------------------------------- */
 
 function StationCard({
   station,
   visibleMembers,
+  canSeeProfiles,
   visitorMode,
   isProfilesOpen,
   onToggleProfiles,
 }: {
   station: RosterStation;
   visibleMembers: RosterStation["assignedMembers"];
+  canSeeProfiles: boolean;
   visitorMode: boolean;
   isProfilesOpen: boolean;
   onToggleProfiles: () => void;
@@ -97,10 +107,10 @@ function StationCard({
   const isElite = station.group === "Elite Station";
   return (
     <div
-      className={`flex flex-col overflow-hidden rounded-xl bg-card transition-all ${
+      className={`flex flex-col overflow-hidden rounded-xl bg-white text-slate-900 transition-all ${
         isElite
-          ? "border-2 border-emerald-700/30 shadow-md shadow-emerald-950/5 dark:border-emerald-500/30"
-          : "border-2 border-blue-500/40 shadow-lg shadow-blue-500/10 ring-1 ring-cyan-400/20 dark:border-blue-400/40 dark:ring-cyan-400/30"
+          ? "border-2 border-emerald-700/30 shadow-md shadow-emerald-950/5"
+          : "border-2 border-blue-500/40 shadow-lg shadow-blue-500/10 ring-1 ring-cyan-400/20"
       }`}
     >
       {/* gradient header — identical in light and dark mode */}
@@ -115,7 +125,7 @@ function StationCard({
           <span
             className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wider ${
               isElite
-                ? "border border-amber-400/40 bg-amber-400/20 text-amber-300"
+                ? "border border-amber-400/60 bg-amber-400/20 text-amber-300"
                 : "border border-cyan-300/40 bg-cyan-400/20 text-cyan-100"
             }`}
           >
@@ -130,13 +140,11 @@ function StationCard({
         <div
           className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-medium ${
             station.isRuleValid
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
-              : "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-amber-200 bg-amber-50 text-amber-800"
           }`}
         >
-          <span>
-            Members: {station.memberCount}/3
-          </span>
+          <span>Members: {station.memberCount}/3</span>
           <span>
             {station.isRuleValid
               ? "3/3 Shifts Covered"
@@ -147,17 +155,17 @@ function StationCard({
         </div>
 
         {visibleMembers.length === 0 ? (
-          <div className="text-sm italic text-muted-foreground">Ei filter-e kono member nei.</div>
+          <div className="text-sm italic text-slate-500">Ei filter-e kono member nei.</div>
         ) : (
           visibleMembers.map((member) => (
             <div
               key={member.key}
-              className="flex flex-col justify-between gap-2 rounded-lg border border-border bg-muted/40 p-3 transition-colors hover:bg-muted sm:flex-row sm:items-center"
+              className="flex flex-col justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/50 p-3 transition-colors hover:bg-slate-50 sm:flex-row sm:items-center"
             >
               <div className="flex min-w-0 items-center gap-2">
-                <span className="truncate text-sm font-medium text-foreground">{member.name}</span>
+                <span className="truncate text-sm font-medium text-slate-900">{member.name}</span>
                 {member.isFemale && (
-                  <span className="shrink-0 rounded-full bg-pink-100 px-2 py-0.5 text-[11px] font-medium text-pink-800 dark:bg-pink-950/60 dark:text-pink-200">
+                  <span className="shrink-0 rounded-full bg-pink-100 px-2 py-0.5 text-[11px] font-medium text-pink-800">
                     Girl
                   </span>
                 )}
@@ -182,17 +190,27 @@ function StationCard({
         )}
       </div>
 
-      {/* Profiles & CMS — hidden for visitors, collapsible otherwise */}
-      {station.profiles.length > 0 && (
+      {/* Profiles & CMS — admin only; locked bar (with count, no names) for others */}
+      {(station.profiles.length > 0 || (station.profileCount ?? 0) > 0) && (
         <div
           className={
             isElite
-              ? "border-t border-emerald-200/70 bg-emerald-50/40 dark:border-emerald-800/60 dark:bg-emerald-950/20"
-              : "border-t border-blue-200/70 bg-sky-50/40 dark:border-blue-800/60 dark:bg-sky-950/20"
+              ? "border-t border-emerald-200/70 bg-[#f7fefb]"
+              : "border-t border-blue-200/70 bg-[#f9fdff]"
           }
         >
-          {visitorMode ? (
-            <div className="flex w-full select-none items-center justify-between px-5 py-2.5 text-xs font-medium text-muted-foreground">
+          {!canSeeProfiles ? (
+            <div
+              className="flex w-full select-none items-center justify-between px-5 py-2.5 text-xs font-medium text-slate-400"
+              title="Admin login korle profile gulo dekha jabe"
+            >
+              <span className="flex items-center gap-1.5">
+                <Lock className="h-3.5 w-3.5" />
+                Profiles &amp; CMS ({station.profileCount}) — Hidden (admin only)
+              </span>
+            </div>
+          ) : visitorMode ? (
+            <div className="flex w-full select-none items-center justify-between px-5 py-2.5 text-xs font-medium text-slate-400">
               <span className="flex items-center gap-1.5">
                 <Lock className="h-3.5 w-3.5" />
                 Profiles &amp; CMS (Hidden for visitors)
@@ -205,8 +223,8 @@ function StationCard({
               aria-expanded={isProfilesOpen}
               className={`flex w-full items-center justify-between px-5 py-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
                 isElite
-                  ? "text-emerald-900 hover:text-emerald-700 dark:text-emerald-200 dark:hover:text-emerald-100"
-                  : "text-blue-900 hover:text-blue-700 dark:text-blue-200 dark:hover:text-blue-100"
+                  ? "text-emerald-900 hover:text-emerald-700"
+                  : "text-blue-900 hover:text-blue-700"
               }`}
             >
               <span className="flex items-center gap-1.5">
@@ -216,22 +234,22 @@ function StationCard({
               {isProfilesOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
             </button>
           )}
-          {!visitorMode && isProfilesOpen && (
+          {canSeeProfiles && !visitorMode && isProfilesOpen && station.profiles.length > 0 && (
             <div className="space-y-2.5 px-5 pb-3.5">
-              <span className="text-[11px] font-medium text-muted-foreground">Profile list &amp; tags</span>
+              <span className="text-[11px] font-medium text-slate-500">Profile list &amp; tags</span>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {station.profiles.map((p, idx) => (
-                  <div key={`${station.id}-${idx}`} className="rounded-md border border-border bg-card px-2.5 py-1.5 text-xs">
+                  <div key={`${station.id}-${idx}`} className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate font-medium text-foreground">{p.profile}</span>
+                        <span className="truncate font-medium text-slate-900">{p.profile}</span>
                         {p.tag && (
-                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
                             {p.tag}
                           </span>
                         )}
                       </div>
-                      <span className="shrink-0 text-muted-foreground">{p.cms || "—"}</span>
+                      <span className="shrink-0 text-slate-500">{p.cms || "—"}</span>
                     </div>
                   </div>
                 ))}
@@ -252,7 +270,7 @@ type GroupFilter = "ALL" | "Elite Station" | "Next-Up Station";
 type ShiftFilter = "ALL" | RosterShift;
 
 export default function Roster() {
-  const [payload, setPayload] = useState<RosterApiResponse | null>(null);
+  const [payload, setPayload] = useState<RosterApiResponse & { profilesVisible?: boolean } | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -263,12 +281,16 @@ export default function Roster() {
   const [visitorMode, setVisitorMode] = useState(false);
   const [expandedProfiles, setExpandedProfiles] = useState<Record<string, boolean>>({});
 
+  const admin = useAdmin((s) => s.admin);
+  const adminChecked = useAdmin((s) => s.checked);
+  const refreshAdmin = useAdmin((s) => s.refresh);
+
   const load = useCallback(async (refresh = false) => {
     if (refresh) setRefreshing(true);
     else setLoading(true);
     try {
       const res = await fetch("/api/roster", { cache: "no-store" });
-      const json = (await res.json()) as RosterApiResponse;
+      const json = (await res.json()) as RosterApiResponse & { profilesVisible?: boolean };
       if (!json.ok) throw new Error(json.error ?? "Roster sync failed");
       setPayload(json);
       setError("");
@@ -282,9 +304,26 @@ export default function Roster() {
 
   useEffect(() => {
     load();
-  }, [load]);
+    refreshAdmin();
+  }, [load, refreshAdmin]);
+
+  // when the admin session flips (login/logout) the profile data changes
+  // server-side — re-sync so the section appears/disappears immediately
+  const adminRef = useRef(admin);
+  useEffect(() => {
+    if (!adminChecked) return;
+    if (adminRef.current === admin) return;
+    adminRef.current = admin;
+    load(true);
+    if (!admin) {
+      setVisitorMode(false);
+      setExpandedProfiles({});
+    }
+  }, [admin, adminChecked, load]);
 
   const stations = payload?.stations ?? [];
+  // server confirms profile visibility; UI mirrors it
+  const canSeeProfiles = Boolean(admin && payload?.profilesVisible);
 
   // group + shift + search filter (member / profile / station name)
   const filteredStations = useMemo(() => {
@@ -296,7 +335,9 @@ export default function Roster() {
         if (q) {
           const matchMember = st.assignedMembers.some((m) => m.name.toLowerCase().includes(q));
           const matchProfile =
-            !visitorMode && st.profiles.some((p) => p.profile.toLowerCase().includes(q) || p.cms.toLowerCase().includes(q));
+            canSeeProfiles &&
+            !visitorMode &&
+            st.profiles.some((p) => p.profile.toLowerCase().includes(q) || p.cms.toLowerCase().includes(q));
           const matchStation = st.stationName.toLowerCase().includes(q);
           return matchMember || matchProfile || matchStation;
         }
@@ -309,7 +350,9 @@ export default function Roster() {
           if (q) {
             const matchStation = st.stationName.toLowerCase().includes(q);
             const matchProfile =
-              !visitorMode && st.profiles.some((p) => p.profile.toLowerCase().includes(q) || p.cms.toLowerCase().includes(q));
+              canSeeProfiles &&
+              !visitorMode &&
+              st.profiles.some((p) => p.profile.toLowerCase().includes(q) || p.cms.toLowerCase().includes(q));
             if (!matchStation && !matchProfile) {
               return m.name.toLowerCase().includes(q);
             }
@@ -317,7 +360,7 @@ export default function Roster() {
           return true;
         }),
       }));
-  }, [stations, groupFilter, shiftFilter, searchQuery, visitorMode]);
+  }, [stations, groupFilter, shiftFilter, searchQuery, canSeeProfiles, visitorMode]);
 
   const stats = payload?.stats;
   const syncTime = payload?.syncedAt
@@ -342,27 +385,25 @@ export default function Roster() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
-          <button
-            type="button"
-            onClick={() => {
-              setVisitorMode((prev) => !prev);
-              setExpandedProfiles({});
-            }}
-            aria-pressed={visitorMode}
-            title="Visitor mode-e profile name hide thakbe"
-            className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
-              visitorMode
-                ? "border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
-                : "border-transparent bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-            }`}
-          >
-            {visitorMode ? (
-              <Lock className="h-4 w-4 text-amber-700 dark:text-amber-300" />
-            ) : (
-              <Lock className="h-4 w-4 text-slate-600 dark:text-slate-300" />
-            )}
-            {visitorMode ? "Visitor Mode: ON" : "Visitor Mode"}
-          </button>
+          {admin && (
+            <button
+              type="button"
+              onClick={() => {
+                setVisitorMode((prev) => !prev);
+                setExpandedProfiles({});
+              }}
+              aria-pressed={visitorMode}
+              title="Visitor mode-e profile name hide thakbe"
+              className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
+                visitorMode
+                  ? "border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
+                  : "border-transparent bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+              }`}
+            >
+              <Lock className={`h-4 w-4 ${visitorMode ? "text-amber-700 dark:text-amber-300" : "text-slate-600 dark:text-slate-300"}`} />
+              {visitorMode ? "Visitor Mode: ON" : "Visitor Mode"}
+            </button>
+          )}
           <Button size="sm" variant="outline" onClick={() => load(true)} disabled={refreshing}>
             <RefreshCw className={`mr-1 h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
             {refreshing ? "Syncing…" : "Refresh"}
@@ -502,6 +543,7 @@ export default function Roster() {
               key={station.id}
               station={station}
               visibleMembers={station.visibleMembers}
+              canSeeProfiles={canSeeProfiles}
               visitorMode={visitorMode}
               isProfilesOpen={!!expandedProfiles[station.id]}
               onToggleProfiles={() => toggleProfiles(station.id)}

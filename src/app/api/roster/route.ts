@@ -6,6 +6,11 @@
  * we fetch it server-side (every 5 minutes at most), extract the payload
  * and hand the UI ready-to-render stations.
  *
+ * PROFILE PRIVACY: profile names & CMS are only included for a valid admin
+ * session (wg_admin_session cookie, DB-backed). Everyone else gets stations
+ * and members without any profile data — stripped server-side, so it never
+ * even reaches a non-admin's browser.
+ *
  * Resilience chain (never fails empty):
  *   1. live published sheet
  *   2. last good payload cached in this server instance
@@ -14,7 +19,8 @@
  * "sync failed — showing last copy" badge instead of an error wall.
  */
 import { NextResponse } from "next/server";
-import { buildRoster, type GridPayload, type RosterApiResponse } from "@/lib/roster";
+import { applyProfilePrivacy, buildRoster, type GridPayload, type RosterApiResponse } from "@/lib/roster";
+import { isAdmin } from "@/lib/admin-auth";
 import snapshotFile from "@/lib/roster-snapshot.json";
 
 export const revalidate = 300;
@@ -71,9 +77,12 @@ function respond(
   grid: GridPayload,
   source: RosterApiResponse["source"],
   syncedAt: string,
+  admin: boolean,
   error?: string
-): NextResponse<RosterApiResponse> {
+): NextResponse<RosterApiResponse & { profilesVisible: boolean }> {
   const { stations, stats } = buildRoster(grid);
+  // privacy rule: no admin session → no profile names leave the server
+  const { stations: safeStations, profilesVisible } = applyProfilePrivacy(stations, admin);
   return NextResponse.json(
     {
       ok: true,
@@ -81,27 +90,29 @@ function respond(
       source,
       stale: source !== "sheet",
       error,
-      stations,
+      profilesVisible,
+      stations: safeStations,
       stats,
     },
     { headers: { "Cache-Control": "no-store" } }
   );
 }
 
-export async function GET(): Promise<NextResponse<RosterApiResponse>> {
+export async function GET(): Promise<NextResponse<RosterApiResponse & { profilesVisible: boolean }>> {
+  const admin = await isAdmin();
   const grid = await fetchLiveGrid();
   if (grid) {
     const syncedAt = new Date().toISOString();
     lastGood.grid = grid;
     lastGood.syncedAt = syncedAt;
-    return respond(grid, "sheet", syncedAt);
+    return respond(grid, "sheet", syncedAt, admin);
   }
   if (lastGood.grid) {
-    return respond(lastGood.grid, "memory", lastGood.syncedAt, "Live fetch failed — showing the last synced copy.");
+    return respond(lastGood.grid, "memory", lastGood.syncedAt, admin, "Live fetch failed — showing the last synced copy.");
   }
   const snapGrid = (snapshotFile as { grid?: GridPayload; capturedAt?: string }).grid;
   if (snapGrid) {
-    return respond(snapGrid, "snapshot", snapshotFile.capturedAt ?? "", "Live fetch failed — showing a bundled snapshot of the roster.");
+    return respond(snapGrid, "snapshot", snapshotFile.capturedAt ?? "", admin, "Live fetch failed — showing a bundled snapshot of the roster.");
   }
   return NextResponse.json(
     {
@@ -112,6 +123,7 @@ export async function GET(): Promise<NextResponse<RosterApiResponse>> {
       error: "Roster sheet is unreachable and no cached copy exists.",
       stations: [],
       stats: { totalStations: 0, totalMembers: 0, morning: 0, evening: 0, night: 0 },
+      profilesVisible: admin,
     },
     { status: 200, headers: { "Cache-Control": "no-store" } }
   );

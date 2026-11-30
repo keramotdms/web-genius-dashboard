@@ -76,6 +76,8 @@ export interface RosterStation extends ParsedStation {
   memberCount: number;
   missingShifts: RosterShift[];
   isRuleValid: boolean;
+  /** how many profiles the station has — filled even when names are stripped */
+  profileCount?: number;
 }
 
 export interface RosterStats {
@@ -290,4 +292,26 @@ export function buildRoster(grid: GridPayload | null | undefined): {
 } {
   const stations = computeRoster(parseStations(grid));
   return { stations, stats: computeStats(stations) };
+}
+
+/**
+ * Privacy rule: profile names & CMS leave the server only for a valid admin
+ * session. Members and shifts stay visible to everyone — the roster is about
+ * who is on which shift; profiles are the admin's address book. Non-admins
+ * still get the profile COUNT so the card keeps its collapsed section,
+ * just locked.
+ */
+export function applyProfilePrivacy(
+  stations: RosterStation[],
+  admin: boolean
+): { stations: RosterStation[]; profilesVisible: boolean } {
+  if (admin) return { stations, profilesVisible: true };
+  return {
+    stations: stations.map((st) => ({
+      ...st,
+      profiles: [],
+      profileCount: st.profiles.length,
+    })),
+    profilesVisible: false,
+  };
 }
