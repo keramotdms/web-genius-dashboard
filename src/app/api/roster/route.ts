@@ -19,8 +19,17 @@
  * "sync failed — showing last copy" badge instead of an error wall.
  */
 import { NextResponse } from "next/server";
-import { applyProfilePrivacy, buildRoster, type GridPayload, type RosterApiResponse } from "@/lib/roster";
+import {
+  ALL_SHIFTS,
+  applyProfilePrivacy,
+  buildRoster,
+  type GridPayload,
+  type RosterApiResponse,
+  type RosterShift,
+  type ShiftOverride,
+} from "@/lib/roster";
 import { isAdmin } from "@/lib/admin-auth";
+import { db, ensureSchema } from "@/lib/db";
 import snapshotFile from "@/lib/roster-snapshot.json";
 
 export const revalidate = 300;
@@ -73,14 +82,39 @@ async function fetchLiveGrid(): Promise<GridPayload | null> {
   }
 }
 
+/**
+ * Admin-assigned shifts (RosterShiftOverride) applied on top of every fresh
+ * sheet sync. A DB hiccup must never take the roster down — worst case the
+ * shifts fall back to the sheet pins / auto-assign.
+ */
+async function loadShiftOverrides(): Promise<ShiftOverride[]> {
+  try {
+    await ensureSchema();
+    const rows = await db.rosterShiftOverride.findMany({
+      select: { stationKey: true, memberName: true, shift: true },
+    });
+    return rows
+      .map((r) => ({
+        stationKey: r.stationKey,
+        memberName: r.memberName,
+        shift: r.shift as RosterShift,
+      }))
+      .filter((o) => ALL_SHIFTS.includes(o.shift));
+  } catch (e) {
+    console.error("roster: shift overrides unavailable:", e);
+    return [];
+  }
+}
+
 function respond(
   grid: GridPayload,
   source: RosterApiResponse["source"],
   syncedAt: string,
   admin: boolean,
+  overrides: ShiftOverride[],
   error?: string
 ): NextResponse<RosterApiResponse & { profilesVisible: boolean }> {
-  const { stations, stats } = buildRoster(grid);
+  const { stations, stats } = buildRoster(grid, overrides);
   // privacy rule: no admin session → no profile names leave the server
   const { stations: safeStations, profilesVisible } = applyProfilePrivacy(stations, admin);
   return NextResponse.json(
@@ -90,6 +124,7 @@ function respond(
       source,
       stale: source !== "sheet",
       error,
+      isAdmin: admin,
       profilesVisible,
       stations: safeStations,
       stats,
@@ -100,19 +135,20 @@ function respond(
 
 export async function GET(): Promise<NextResponse<RosterApiResponse & { profilesVisible: boolean }>> {
   const admin = await isAdmin();
+  const overrides = await loadShiftOverrides();
   const grid = await fetchLiveGrid();
   if (grid) {
     const syncedAt = new Date().toISOString();
     lastGood.grid = grid;
     lastGood.syncedAt = syncedAt;
-    return respond(grid, "sheet", syncedAt, admin);
+    return respond(grid, "sheet", syncedAt, admin, overrides);
   }
   if (lastGood.grid) {
-    return respond(lastGood.grid, "memory", lastGood.syncedAt, admin, "Live fetch failed — showing the last synced copy.");
+    return respond(lastGood.grid, "memory", lastGood.syncedAt, admin, overrides, "Live fetch failed — showing the last synced copy.");
   }
   const snapGrid = (snapshotFile as { grid?: GridPayload; capturedAt?: string }).grid;
   if (snapGrid) {
-    return respond(snapGrid, "snapshot", snapshotFile.capturedAt ?? "", admin, "Live fetch failed — showing a bundled snapshot of the roster.");
+    return respond(snapGrid, "snapshot", snapshotFile.capturedAt ?? "", admin, overrides, "Live fetch failed — showing a bundled snapshot of the roster.");
   }
   return NextResponse.json(
     {
@@ -121,6 +157,7 @@ export async function GET(): Promise<NextResponse<RosterApiResponse & { profiles
       source: "snapshot",
       stale: true,
       error: "Roster sheet is unreachable and no cached copy exists.",
+      isAdmin: admin,
       stations: [],
       stats: { totalStations: 0, totalMembers: 0, morning: 0, evening: 0, night: 0 },
       profilesVisible: admin,

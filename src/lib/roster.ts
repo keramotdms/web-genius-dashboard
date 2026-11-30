@@ -40,6 +40,8 @@ export function isFemaleName(name: string): boolean {
 export interface RawMemberEntry {
   name: string;
   persistedShift: RosterShift | null;
+  /** shift pinned from the dashboard by an admin (RosterShiftOverride) — beats the sheet pin */
+  adminShift?: RosterShift;
 }
 
 export interface RawProfileEntry {
@@ -49,6 +51,56 @@ export interface RawProfileEntry {
 
 export interface RosterProfile extends RawProfileEntry {
   cms: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Admin shift overrides (dashboard-assigned)                          */
+/* ------------------------------------------------------------------ */
+
+/** One admin-assigned shift, stored in RosterShiftOverride. */
+export interface ShiftOverride {
+  /** "Elite Station::Station - 1" — station names are stable across syncs */
+  stationKey: string;
+  memberName: string;
+  shift: RosterShift;
+}
+
+/** Stable key for a station — sheet row indexes shift, names don't. */
+export function stationKeyOf(group: string, stationName: string): string {
+  return `${group}::${stationName}`;
+}
+
+/**
+ * Pin admin-assigned shifts onto freshly parsed stations BEFORE auto-
+ * assignment, so the engine treats them exactly like sheet pins and the
+ * auto-fill still covers the remaining open shifts. The sheet's own pin
+ * ("Name (Night)") stays untouched on persistedShift — the dashboard pin
+ * is kept separately on adminShift, so the UI can show "sheet-e chilo: …"
+ * and offer a revert. computeRoster prefers adminShift over persistedShift.
+ * Must run on fresh parseStations() output — never re-apply to already-
+ * overridden stations.
+ */
+export function applyShiftOverrides(
+  stations: ParsedStation[],
+  overrides: ShiftOverride[]
+): ParsedStation[] {
+  if (!overrides.length) return stations;
+  const byKey = new Map(
+    overrides.map((o) => [`${o.stationKey}::${o.memberName}`, o.shift] as const)
+  );
+  return stations.map((st) => {
+    const sk = `${st.group}::${st.stationName}`;
+    let changed = false;
+    const members = st.members.map((m) => {
+      const ov = byKey.get(`${sk}::${m.name}`);
+      if (ov !== undefined && ov !== m.adminShift) {
+        changed = true;
+        return { ...m, adminShift: ov };
+      }
+      return m;
+    });
+    return changed ? { ...st, members } : st;
+  });
 }
 
 /** One station as stored on the sheet — no computed fields yet. */
@@ -69,6 +121,8 @@ export interface RosterMember {
   isFemale: boolean;
   shift: RosterShift;
   persistedShift: RosterShift | null;
+  /** set when a dashboard admin assigned this shift (survives sheet re-syncs) */
+  adminShift?: RosterShift | null;
 }
 
 export interface RosterStation extends ParsedStation {
@@ -95,6 +149,8 @@ export interface RosterApiResponse {
   source: "sheet" | "memory" | "snapshot";
   stale: boolean;
   error?: string;
+  /** server-confirmed admin state — drives the shift-assign controls */
+  isAdmin: boolean;
   stations: RosterStation[];
   stats: RosterStats;
 }
@@ -238,13 +294,16 @@ export function parseStations(grid: GridPayload | null | undefined): ParsedStati
  */
 export function computeRoster(stations: ParsedStation[]): RosterStation[] {
   return stations.map((st) => {
-    const usedShifts = new Set(st.members.map((m) => m.persistedShift).filter(Boolean));
+    // admin-assigned shifts pin first, then the sheet's own pins
+    const usedShifts = new Set(
+      st.members.map((m) => m.adminShift ?? m.persistedShift).filter(Boolean)
+    );
     let femaleIdx = 0;
     let maleIdx = 0;
-    const assignedMembers: RosterMember[] = st.members.map(({ name, persistedShift }) => {
+    const assignedMembers: RosterMember[] = st.members.map(({ name, persistedShift, adminShift }) => {
       const key = `${st.id}::${name}`;
       const isFemale = isFemaleName(name);
-      let shift = persistedShift;
+      let shift = adminShift ?? persistedShift;
       if (!shift) {
         if (isFemale) {
           const availableFemale = FEMALE_SHIFTS.find((s) => !usedShifts.has(s));
@@ -257,7 +316,7 @@ export function computeRoster(stations: ParsedStation[]): RosterStation[] {
         }
         usedShifts.add(shift);
       }
-      return { name, key, isFemale, shift, persistedShift };
+      return { name, key, isFemale, shift, persistedShift, adminShift: adminShift ?? null };
     });
 
     const coveredShifts = new Set(assignedMembers.map((m) => m.shift));
@@ -285,12 +344,19 @@ export function computeStats(stations: RosterStation[]): RosterStats {
   return { totalStations: stations.length, totalMembers, morning, evening, night };
 }
 
-/** Parse a raw grid payload into the full UI-ready station list. */
-export function buildRoster(grid: GridPayload | null | undefined): {
+/**
+ * Parse a raw grid payload into the full UI-ready station list.
+ * `overrides` are admin-assigned shifts from the dashboard DB — pinned
+ * before auto-assignment so the 3/3 rule recomputes around them.
+ */
+export function buildRoster(
+  grid: GridPayload | null | undefined,
+  overrides: ShiftOverride[] = []
+): {
   stations: RosterStation[];
   stats: RosterStats;
 } {
-  const stations = computeRoster(parseStations(grid));
+  const stations = computeRoster(applyShiftOverrides(parseStations(grid), overrides));
   return { stations, stats: computeStats(stations) };
 }
 

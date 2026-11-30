@@ -2,30 +2,42 @@
 
 /**
  * Station-Wise Shift Roster — a tab that mirrors the team's roster sheet
- * app view (Elite Station = emerald/amber cards, Next-Up Station = blue-cyan
- * gradient cards, Morning/Evening/Night shift badges).
+ * app view (Elite Station = emerald/amber header, Next-Up Station =
+ * blue-cyan gradient header, Morning/Evening/Night shift badges).
  *
- * Two hard rules:
- * 1. The station cards always render in the reference "sheet look" — white
- *    body, mint/sky tints, colored badges — independent of the dashboard
- *    theme, so they look exactly like the sheet app in light AND dark mode.
- * 2. Profiles & CMS are admin-only. The server strips profile names for
+ * Card bodies follow the dashboard theme (bg-card / bg-muted / border
+ * tokens — so they match the rest of the dashboard in light AND dark
+ * mode) while the gradient headers keep the reference sheet look the
+ * team picked.
+ *
+ * Rules:
+ * 1. Profiles & CMS are admin-only. The server strips profile names for
  *    anyone without an admin session; the UI shows a locked row instead.
- *
- * Read-only by design: the source of truth is the Google Sheet itself. The
- * sheet's own app can edit shifts because it runs inside the sheet (Apps
- * Script bridge); this tab syncs from the published sheet instead, so
- * edits happen on the sheet and appear here on the next sync.
+ * 2. Shifts are admin-assignable: with an admin session every member row
+ *    gets a shift menu (POST/DELETE /api/roster/shift). Assignments are
+ *    stored in RosterShiftOverride and applied on top of every sheet
+ *    re-sync; everyone else sees the sheet/auto shifts read-only.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { RosterApiResponse, RosterShift, RosterStation } from "@/lib/roster";
+import { ALL_SHIFTS, stationKeyOf } from "@/lib/roster";
+import type { RosterApiResponse, RosterMember, RosterShift, RosterStation } from "@/lib/roster";
 import { useAdmin } from "@/hooks/use-admin";
+import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   Building2,
+  Check,
   ChevronDown,
   ChevronUp,
   Layers,
@@ -35,27 +47,30 @@ import {
   Search,
   Sun,
   Sunset,
+  Undo2,
   Users,
 } from "lucide-react";
 
 /* ---------------------------------------------------------------- */
-/* shift styling (matches the sheet app view — always light)         */
+/* shift styling — tonal tints that read on both dashboard themes   */
 /* ---------------------------------------------------------------- */
 
 function shiftBadgeClass(shift: RosterShift): string {
   if (shift === "Morning") {
-    return "bg-amber-50 text-amber-800 border-amber-200";
+    return "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-800";
   }
   if (shift === "Evening") {
-    return "bg-indigo-50 text-indigo-800 border-indigo-200";
+    return "bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-200 dark:border-indigo-800";
   }
-  return "bg-slate-100 text-slate-800 border-slate-300";
+  return "bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600";
 }
 
 function ShiftIcon({ shift, className }: { shift: RosterShift; className?: string }) {
-  if (shift === "Morning") return <Sun className={`h-3.5 w-3.5 text-amber-600 ${className ?? ""}`} />;
-  if (shift === "Evening") return <Sunset className={`h-3.5 w-3.5 text-indigo-600 ${className ?? ""}`} />;
-  return <Moon className={`h-3.5 w-3.5 text-slate-600 ${className ?? ""}`} />;
+  if (shift === "Morning")
+    return <Sun className={`h-3.5 w-3.5 text-amber-600 dark:text-amber-400 ${className ?? ""}`} />;
+  if (shift === "Evening")
+    return <Sunset className={`h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 ${className ?? ""}`} />;
+  return <Moon className={`h-3.5 w-3.5 text-slate-600 dark:text-slate-300 ${className ?? ""}`} />;
 }
 
 function GroupShiftButton({
@@ -86,7 +101,7 @@ function GroupShiftButton({
 }
 
 /* ---------------------------------------------------------------- */
-/* station card — always renders in the reference sheet look         */
+/* station card — dashboard-theme body, reference gradient header   */
 /* ---------------------------------------------------------------- */
 
 function StationCard({
@@ -94,6 +109,9 @@ function StationCard({
   visibleMembers,
   canSeeProfiles,
   visitorMode,
+  canAssign,
+  assigning,
+  onAssignShift,
   isProfilesOpen,
   onToggleProfiles,
 }: {
@@ -101,15 +119,18 @@ function StationCard({
   visibleMembers: RosterStation["assignedMembers"];
   canSeeProfiles: boolean;
   visitorMode: boolean;
+  canAssign: boolean;
+  assigning: string | null;
+  onAssignShift: (station: RosterStation, member: RosterMember, shift: RosterShift | null) => void;
   isProfilesOpen: boolean;
   onToggleProfiles: () => void;
 }) {
   const isElite = station.group === "Elite Station";
   return (
     <div
-      className={`flex flex-col overflow-hidden rounded-xl bg-white text-slate-900 transition-all ${
+      className={`flex flex-col overflow-hidden rounded-xl bg-card text-foreground transition-all ${
         isElite
-          ? "border-2 border-emerald-700/30 shadow-md shadow-emerald-950/5"
+          ? "border-2 border-emerald-700/30 shadow-md shadow-emerald-950/5 dark:border-emerald-500/30"
           : "border-2 border-blue-500/40 shadow-lg shadow-blue-500/10 ring-1 ring-cyan-400/20"
       }`}
     >
@@ -140,8 +161,8 @@ function StationCard({
         <div
           className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-medium ${
             station.isRuleValid
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-amber-200 bg-amber-50 text-amber-800"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+              : "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
           }`}
         >
           <span>Members: {station.memberCount}/3</span>
@@ -155,35 +176,88 @@ function StationCard({
         </div>
 
         {visibleMembers.length === 0 ? (
-          <div className="text-sm italic text-slate-500">Ei filter-e kono member nei.</div>
+          <div className="text-sm italic text-muted-foreground">Ei filter-e kono member nei.</div>
         ) : (
           visibleMembers.map((member) => (
             <div
               key={member.key}
-              className="flex flex-col justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/50 p-3 transition-colors hover:bg-slate-50 sm:flex-row sm:items-center"
+              className="flex flex-col justify-between gap-2 rounded-lg border border-border bg-muted/40 p-3 transition-colors hover:bg-muted sm:flex-row sm:items-center"
             >
               <div className="flex min-w-0 items-center gap-2">
-                <span className="truncate text-sm font-medium text-slate-900">{member.name}</span>
+                <span className="truncate text-sm font-medium text-foreground">{member.name}</span>
                 {member.isFemale && (
-                  <span className="shrink-0 rounded-full bg-pink-100 px-2 py-0.5 text-[11px] font-medium text-pink-800">
+                  <span className="shrink-0 rounded-full bg-pink-100 px-2 py-0.5 text-[11px] font-medium text-pink-800 dark:bg-pink-950/50 dark:text-pink-200">
                     Girl
                   </span>
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <div
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold ${shiftBadgeClass(
-                    member.shift
-                  )}`}
-                  title={
-                    member.persistedShift
-                      ? "Shift set on the sheet"
-                      : "Shift auto-assigned (not pinned on the sheet)"
-                  }
-                >
-                  <ShiftIcon shift={member.shift} />
-                  {member.shift}
-                </div>
+                {canAssign ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        disabled={assigning === member.key}
+                        aria-label={`Assign shift for ${member.name}`}
+                        title={
+                          member.adminShift
+                            ? `Admin-assigned — sheet-e chilo: ${member.persistedShift ?? "auto"}`
+                            : "Shift assign/change korte click korun"
+                        }
+                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-all hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-60 ${shiftBadgeClass(
+                          member.shift
+                        )} ${member.adminShift ? "ring-2 ring-amber-400/70" : ""}`}
+                      >
+                        <ShiftIcon shift={member.shift} />
+                        {member.shift}
+                        <ChevronDown className="h-3 w-3 opacity-60" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-44">
+                      <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                        Shift assign — {member.name}
+                      </DropdownMenuLabel>
+                      <DropdownMenuSeparator />
+                      {ALL_SHIFTS.map((sh) => (
+                        <DropdownMenuItem
+                          key={sh}
+                          disabled={sh === member.shift}
+                          onClick={() => onAssignShift(station, member, sh)}
+                          className="gap-2 text-xs"
+                        >
+                          <ShiftIcon shift={sh} />
+                          {sh}
+                          {sh === member.shift && (
+                            <Check className="ml-auto h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                          )}
+                        </DropdownMenuItem>
+                      ))}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        disabled={!member.adminShift}
+                        onClick={() => onAssignShift(station, member, null)}
+                        className="gap-2 text-xs"
+                      >
+                        <Undo2 className="h-3.5 w-3.5" />
+                        Sheet-e ferot (revert)
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : (
+                  <div
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold ${shiftBadgeClass(
+                      member.shift
+                    )}`}
+                    title={
+                      member.persistedShift
+                        ? "Shift set on the sheet"
+                        : "Shift auto-assigned (not pinned on the sheet)"
+                    }
+                  >
+                    <ShiftIcon shift={member.shift} />
+                    {member.shift}
+                  </div>
+                )}
               </div>
             </div>
           ))
@@ -192,16 +266,10 @@ function StationCard({
 
       {/* Profiles & CMS — admin only; locked bar (with count, no names) for others */}
       {(station.profiles.length > 0 || (station.profileCount ?? 0) > 0) && (
-        <div
-          className={
-            isElite
-              ? "border-t border-emerald-200/70 bg-[#f7fefb]"
-              : "border-t border-blue-200/70 bg-[#f9fdff]"
-          }
-        >
+        <div className="border-t border-border bg-muted/30">
           {!canSeeProfiles ? (
             <div
-              className="flex w-full select-none items-center justify-between px-5 py-2.5 text-xs font-medium text-slate-400"
+              className="flex w-full select-none items-center justify-between px-5 py-2.5 text-xs font-medium text-muted-foreground"
               title="Admin login korle profile gulo dekha jabe"
             >
               <span className="flex items-center gap-1.5">
@@ -210,7 +278,7 @@ function StationCard({
               </span>
             </div>
           ) : visitorMode ? (
-            <div className="flex w-full select-none items-center justify-between px-5 py-2.5 text-xs font-medium text-slate-400">
+            <div className="flex w-full select-none items-center justify-between px-5 py-2.5 text-xs font-medium text-muted-foreground">
               <span className="flex items-center gap-1.5">
                 <Lock className="h-3.5 w-3.5" />
                 Profiles &amp; CMS (Hidden for visitors)
@@ -223,8 +291,8 @@ function StationCard({
               aria-expanded={isProfilesOpen}
               className={`flex w-full items-center justify-between px-5 py-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
                 isElite
-                  ? "text-emerald-900 hover:text-emerald-700"
-                  : "text-blue-900 hover:text-blue-700"
+                  ? "text-emerald-700 hover:text-emerald-600 dark:text-emerald-300 dark:hover:text-emerald-200"
+                  : "text-blue-700 hover:text-blue-600 dark:text-blue-300 dark:hover:text-blue-200"
               }`}
             >
               <span className="flex items-center gap-1.5">
@@ -236,20 +304,20 @@ function StationCard({
           )}
           {canSeeProfiles && !visitorMode && isProfilesOpen && station.profiles.length > 0 && (
             <div className="space-y-2.5 px-5 pb-3.5">
-              <span className="text-[11px] font-medium text-slate-500">Profile list &amp; tags</span>
+              <span className="text-[11px] font-medium text-muted-foreground">Profile list &amp; tags</span>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {station.profiles.map((p, idx) => (
-                  <div key={`${station.id}-${idx}`} className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs">
+                  <div key={`${station.id}-${idx}`} className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate font-medium text-slate-900">{p.profile}</span>
+                        <span className="truncate font-medium text-foreground">{p.profile}</span>
                         {p.tag && (
-                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
                             {p.tag}
                           </span>
                         )}
                       </div>
-                      <span className="shrink-0 text-slate-500">{p.cms || "—"}</span>
+                      <span className="shrink-0 text-muted-foreground">{p.cms || "—"}</span>
                     </div>
                   </div>
                 ))}
@@ -280,7 +348,9 @@ export default function Roster() {
   const [searchQuery, setSearchQuery] = useState("");
   const [visitorMode, setVisitorMode] = useState(false);
   const [expandedProfiles, setExpandedProfiles] = useState<Record<string, boolean>>({});
+  const [assigning, setAssigning] = useState<string | null>(null);
 
+  const { toast } = useToast();
   const admin = useAdmin((s) => s.admin);
   const adminChecked = useAdmin((s) => s.checked);
   const refreshAdmin = useAdmin((s) => s.refresh);
@@ -324,6 +394,9 @@ export default function Roster() {
   const stations = payload?.stations ?? [];
   // server confirms profile visibility; UI mirrors it
   const canSeeProfiles = Boolean(admin && payload?.profilesVisible);
+  // shift assignment is admin-only and server-enforced — isAdmin comes from
+  // the API itself, so a stale client flag can never show the controls
+  const canAssign = Boolean(payload?.isAdmin) && !visitorMode;
 
   // group + shift + search filter (member / profile / station name)
   const filteredStations = useMemo(() => {
@@ -370,6 +443,45 @@ export default function Roster() {
   const toggleProfiles = (stationId: string) =>
     setExpandedProfiles((prev) => ({ ...prev, [stationId]: !prev[stationId] }));
 
+  /** admin assigns/reverts a member's shift — DB override survives sheet re-syncs */
+  const assignShift = useCallback(
+    async (station: RosterStation, member: RosterMember, shift: RosterShift | null) => {
+      if (!payload?.isAdmin) return;
+      const stationKey = stationKeyOf(station.group, station.stationName);
+      setAssigning(member.key);
+      try {
+        const res = shift
+          ? await fetch("/api/roster/shift", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ stationKey, memberName: member.name, shift }),
+            })
+          : await fetch(
+              `/api/roster/shift?stationKey=${encodeURIComponent(stationKey)}&memberName=${encodeURIComponent(member.name)}`,
+              { method: "DELETE" }
+            );
+        const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (!res.ok || !json.ok) throw new Error(json.error ?? "Shift assign kora jayni");
+        await load(true);
+        toast({
+          title: shift ? "Shift assigned" : "Shift reverted",
+          description: shift
+            ? `${member.name} → ${shift}`
+            : `${member.name} abar sheet/auto shift-e ferot gele.`,
+        });
+      } catch (e) {
+        toast({
+          title: "Shift assign failed",
+          description: e instanceof Error ? e.message : "Abar try korun.",
+          variant: "destructive",
+        });
+      } finally {
+        setAssigning(null);
+      }
+    },
+    [payload?.isAdmin, load, toast]
+  );
+
   return (
     <div className="space-y-6">
       {/* header card */}
@@ -380,7 +492,10 @@ export default function Roster() {
             Station-Wise Shift Roster
           </h2>
           <p className="mt-1 text-xs text-muted-foreground md:text-sm">
-            Live-synced from the team roster sheet — shifts are edited on the sheet and land here on sync.
+            Live-synced from the team roster sheet
+            {payload?.isAdmin
+              ? " — admin hisebe member-er shift ekhanei assign kora jay."
+              : " — shifts are edited on the sheet and land here on sync."}
             {syncTime ? ` Last synced ${syncTime}.` : ""}
           </p>
         </div>
@@ -545,6 +660,9 @@ export default function Roster() {
               visibleMembers={station.visibleMembers}
               canSeeProfiles={canSeeProfiles}
               visitorMode={visitorMode}
+              canAssign={canAssign}
+              assigning={assigning}
+              onAssignShift={(st, m, sh) => void assignShift(st, m, sh)}
               isProfilesOpen={!!expandedProfiles[station.id]}
               onToggleProfiles={() => toggleProfiles(station.id)}
             />
@@ -553,8 +671,9 @@ export default function Roster() {
       )}
 
       <p className="text-center text-xs text-muted-foreground">
-        Ekta station-e 3 jon — Morning, Evening, Night. Shift badlatte hole roster sheet-e kore niben; dashboard-e
-        porer sync e update chole ashbe.
+        {payload?.isAdmin
+          ? "Admin tip: member-er shift badge-e click korle Morning/Evening/Night assign kora jay — assignment sheet re-sync-eo thakbe. Badge-er halka amber ring mane admin-assigned."
+          : "Ekta station-e 3 jon — Morning, Evening, Night. Shift badlatte hole roster sheet-e kore niben; dashboard-e porer sync e update chole ashbe."}
       </p>
     </div>
   );

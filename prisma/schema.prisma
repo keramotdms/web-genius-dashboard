@@ -102,6 +102,22 @@ model HiddenSheetItem {
   createdAt DateTime @default(now())
 }
 
+// Admin-assigned shifts for roster members (Roster tab). An override beats
+// both the sheet pin "Name (Night)" and the auto-assign, and survives every
+// sheet re-sync — the sheet stays the source of truth for members & profiles,
+// only the shift line is overridden. stationKey = "Elite Station::Station - 1"
+// (station names are stable across syncs; row indexes are not).
+model RosterShiftOverride {
+  id         String   @id @default(cuid())
+  stationKey String
+  memberName String
+  shift      String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([stationKey, memberName])
+}
+
 // Sales orders — the single source of truth for the dashboard.
 // Seeded from the Google Sheet on first run; afterwards edited from the
 // Orders tab. "Sync from Sheet" replaces sheet-origin rows and keeps

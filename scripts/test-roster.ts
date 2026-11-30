@@ -8,12 +8,14 @@
 import { readFileSync } from "node:fs";
 import {
   applyProfilePrivacy,
+  applyShiftOverrides,
   buildRoster,
   computeRoster,
   isFemaleName,
   parseMemberEntry,
   parseProfileEntry,
   parseStations,
+  stationKeyOf,
   type GridPayload,
 } from "../src/lib/roster";
 
@@ -129,6 +131,50 @@ const shown = applyProfilePrivacy(full, true);
 check("privacy: admin sees profiles", shown.stations.reduce((n, s) => n + s.profiles.length, 0), totalProfiles);
 check("privacy: admin flag true", shown.profilesVisible, true);
 check("privacy: strip does not mutate input", full.reduce((n, s) => n + s.profiles.length, 0), totalProfiles);
+
+/* ---------- admin shift overrides (dashboard-assigned) ---------- */
+
+const freshParsed = parseStations(grid);
+const s6raw = freshParsed.find((s) => s.stationName === "Station - 6" && s.group === "Next-Up Station")!;
+const s6key = stationKeyOf("Next-Up Station", "Station - 6");
+check("stationKeyOf format", s6key, "Next-Up Station::Station - 6");
+check("override: fresh parse has no admin marker", freshParsed.every((st) => st.members.every((m) => !m.adminShift)), true);
+
+const withOv = buildRoster(grid, [{ stationKey: s6key, memberName: s6raw.members[0].name, shift: "Night" }]);
+const ovS6 = withOv.stations.find((s) => s.group === "Next-Up Station" && s.stationName === "Station - 6")!;
+check("override: admin shift wins", ovS6.assignedMembers[0].shift, "Night");
+check("override: adminShift marked", ovS6.assignedMembers[0].adminShift, "Night");
+check("override: sheet pin remembered", ovS6.assignedMembers[0].persistedShift, "Evening");
+check("override: stats recount (night +1)", withOv.stats.night, 10);
+check("override: stats recount (evening -1)", withOv.stats.evening, 9);
+
+// duplicate-pin case: all-pinned Elite S2 re-pinned to Night → rule breaks
+const e2raw = freshParsed.find((s) => s.stationName === "Station - 2" && s.group === "Elite Station")!;
+const ovBreak = buildRoster(grid, [
+  { stationKey: stationKeyOf("Elite Station", "Station - 2"), memberName: e2raw.members[0].name, shift: "Night" },
+]).stations.find((s) => s.group === "Elite Station" && s.stationName === "Station - 2")!;
+check("override: duplicate pin breaks rule", ovBreak.isRuleValid, false);
+check("override: missing shifts recomputed", ovBreak.missingShifts.join(","), "Evening");
+
+// open-slot case: Next-Up S1 = Srabonti(f), Ishtiak(m), Yusuf(m), all unpersisted.
+// Pin Ishtiak → Night; Srabonti keeps Morning (female first), Yusuf re-fills Evening.
+const n1key = stationKeyOf("Next-Up Station", "Station - 1");
+const ovOpen = buildRoster(grid, [
+  { stationKey: n1key, memberName: "Ishtiak Ahmed", shift: "Night" },
+]).stations.find((s) => s.group === "Next-Up Station" && s.stationName === "Station - 1")!;
+check("override: station still valid after re-pin", ovOpen.isRuleValid, true);
+check("override: pinned member marked", ovOpen.assignedMembers.find((m) => m.name === "Ishtiak Ahmed")!.adminShift, "Night");
+check("override: other member re-auto-filled", ovOpen.assignedMembers.find((m) => m.name === "Yusuf Ahmed")!.shift, "Evening");
+check("override: female slot unaffected", ovOpen.assignedMembers.find((m) => m.name === "Srabonti Ghosh Diba")!.shift, "Morning");
+
+// no overrides → identical to baseline; unknown member names ignored safely
+const base = buildRoster(grid);
+check("override: none → baseline stats unchanged", base.stats.morning, 9);
+check("override: none → no adminShift markers", base.stations.every((st) => st.assignedMembers.every((m) => !m.adminShift)), true);
+const ghost = buildRoster(grid, [{ stationKey: s6key, memberName: "Nobody Here", shift: "Morning" }]);
+check("override: unknown member ignored", ghost.stats.totalMembers, 28);
+check("override: fresh parse not mutated", freshParsed.find((s) => s.stationName === "Station - 6")!.members[0].persistedShift, "Evening");
+check("override: applyShiftOverrides returns same ref when empty", applyShiftOverrides(freshParsed, []).length, freshParsed.length);
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

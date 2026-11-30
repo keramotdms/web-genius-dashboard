@@ -197,6 +197,15 @@ export function ensureSchema(): Promise<void> {
         "key" TEXT NOT NULL UNIQUE,
         "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
       )`)
+      await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "RosterShiftOverride" (
+        "id" TEXT PRIMARY KEY,
+        "stationKey" TEXT NOT NULL,
+        "memberName" TEXT NOT NULL,
+        "shift" TEXT NOT NULL,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`)
+      await db.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "RosterShiftOverride_stationKey_memberName_key" ON "RosterShiftOverride" ("stationKey", "memberName")`)
       await migrateLegacySiteCategories()
     })().catch((e) => {
       // allow a retry on the next request if bootstrap failed
