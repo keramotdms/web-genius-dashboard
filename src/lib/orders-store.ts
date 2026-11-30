@@ -1,5 +1,6 @@
 import { db, ensureSchema } from "./db";
 import { getDashboardData, getDashboardDataForOrders } from "./sheet-data";
+import { filterRemovedRows } from "./cms-team";
 import type { DashboardData, SalesOrder } from "./types";
 
 const DB_SOURCE = "Dashboard database (editable)";
@@ -88,7 +89,9 @@ export async function getDbOrders(): Promise<SalesOrder[]> {
   const rows = await db.order.findMany({
     orderBy: [{ date: "desc" }, { createdAt: "desc" }],
   });
-  return rows.map(toSalesOrder);
+  // removed members never surface — not in the Orders tab, not in the
+  // dashboard payload, not in the auto-sync signature comparison.
+  return filterRemovedRows(rows.map(toSalesOrder));
 }
 
 /**

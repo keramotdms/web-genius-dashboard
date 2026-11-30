@@ -13,6 +13,7 @@ import type {
   SourceStat,
 } from "./types";
 import { classifySite } from "./site-taxonomy";
+import { isRemovedMember, filterRemovedRows } from "./cms-team";
 
 const SHEET_ID = "1g2J_pA9F2Tn9nSreafvia3cbRoDRONYJwFW_RruWRPo";
 const GOOGLE_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=xlsx`;
@@ -515,13 +516,18 @@ const isBriefSrc = (s: string) => /brief|invitation/i.test(s);
  * every KPI/member/funnel number always reflects the active order list.
  */
 function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[]): DashboardData {
+  // removed members (manager decision) never reach any KPI, member row or
+  // order list — this filter covers both the sheet view and the DB view, and
+  // because the returned payload carries the filtered list, "Sync from Sheet"
+  // imports the sheet WITHOUT these people's rows too.
+  const activeOrders = filterRemovedRows(orders);
   const byService: Record<string, number> = {};
   const bySource: Record<string, number> = {};
   const byStatus: Record<string, number> = {};
   let green = 0;
   let yellow = 0;
   let achievement = 0;
-  for (const o of orders) {
+  for (const o of activeOrders) {
     achievement += o.amount;
     const svc = o.service.toLowerCase().startsWith("word") ? "WordPress" : o.service;
     byService[svc] = (byService[svc] ?? 0) + o.amount;
@@ -535,7 +541,7 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[]): DashboardDat
   // daily series: sales recomputed from the active orders, targets from the sheet.
   // sheet-only dates (zero-sale days) are kept so the chart shape is preserved.
   const salesByDate = new Map<string, number>();
-  for (const o of orders) {
+  for (const o of activeOrders) {
     if (!o.date) continue;
     salesByDate.set(o.date, (salesByDate.get(o.date) ?? 0) + o.amount);
   }
@@ -562,9 +568,9 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[]): DashboardDat
     repeatOrders: yellow,
     dailyAvgSales: Math.round(dailyAvg * 10) / 10,
     fixedDailyTarget: p.fixedDailyTarget,
-    totalOrders: orders.length,
-    deliveredOrders: orders.filter((o) => o.status.toLowerCase() === "delivered").length,
-    wipOrders: orders.filter((o) => o.status.toLowerCase() === "wip").length,
+    totalOrders: activeOrders.length,
+    deliveredOrders: activeOrders.filter((o) => o.status.toLowerCase() === "delivered").length,
+    wipOrders: activeOrders.filter((o) => o.status.toLowerCase() === "wip").length,
     byService,
     bySource,
     byStatus,
@@ -573,6 +579,7 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[]): DashboardDat
   // member performance: targets from dashboard table joined with orders by name
   const perf = new Map<string, MemberPerf>();
   for (const [key, t] of p.memberTargets) {
+    if (isRemovedMember(key)) continue; // removed member — no target row either
     const name = key.replace(/\b\w/g, (ch) => ch.toUpperCase());
     perf.set(key, {
       name,
@@ -592,7 +599,7 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[]): DashboardDat
       briefRevenue: 0,
     });
   }
-  for (const o of orders) {
+  for (const o of activeOrders) {
     let key = normName(o.employee);
     if (!perf.has(key)) {
       const hit = [...p.memberTargets.keys()].find((tk) => fuzzyMatch(tk, key));
@@ -646,7 +653,7 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[]): DashboardDat
 
   // per-source funnel stats (queries/briefs/repeat orders → sales)
   const srcAgg = new Map<string, { orders: number; revenue: number; delivered: number; wip: number }>();
-  for (const o of orders) {
+  for (const o of activeOrders) {
     const src = o.source || "Unknown";
     if (!srcAgg.has(src)) srcAgg.set(src, { orders: 0, revenue: 0, delivered: 0, wip: 0 });
     const a = srcAgg.get(src)!;
@@ -656,7 +663,7 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[]): DashboardDat
     if (st === "delivered") a.delivered += 1;
     else if (st === "wip") a.wip += 1;
   }
-  const totalRevenue = orders.reduce((s, o) => s + o.amount, 0) || 1;
+  const totalRevenue = activeOrders.reduce((s, o) => s + o.amount, 0) || 1;
   const sourceStats: SourceStat[] = [...srcAgg.entries()]
     .map(([src, a]) => ({
       source: src,
@@ -674,10 +681,10 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[]): DashboardDat
     queries: members.reduce((s, m) => s + m.queries, 0),
     converted: members.reduce((s, m) => s + m.converted, 0),
     convRate: 0,
-    queryOrders: orders.filter((o) => isQuerySrc(o.source)).length,
-    queryRevenue: Math.round(orders.filter((o) => isQuerySrc(o.source)).reduce((s, o) => s + o.amount, 0) * 10) / 10,
-    briefOrders: orders.filter((o) => isBriefSrc(o.source)).length,
-    briefRevenue: Math.round(orders.filter((o) => isBriefSrc(o.source)).reduce((s, o) => s + o.amount, 0) * 10) / 10,
+    queryOrders: activeOrders.filter((o) => isQuerySrc(o.source)).length,
+    queryRevenue: Math.round(activeOrders.filter((o) => isQuerySrc(o.source)).reduce((s, o) => s + o.amount, 0) * 10) / 10,
+    briefOrders: activeOrders.filter((o) => isBriefSrc(o.source)).length,
+    briefRevenue: Math.round(activeOrders.filter((o) => isBriefSrc(o.source)).reduce((s, o) => s + o.amount, 0) * 10) / 10,
   };
   funnel.convRate = funnel.queries ? Math.round((funnel.converted / funnel.queries) * 1000) / 1000 : 0;
 
@@ -686,7 +693,7 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[]): DashboardDat
     sheetTitle: p.sheetTitle,
     fetchedAt: new Date().toISOString(),
     source: p.source,
-    orders,
+    orders: activeOrders,
     daily,
     kpis,
     members,
@@ -727,7 +734,7 @@ export async function getDashboardData(force = false): Promise<DashboardData> {
 /** Raw sheet orders — used by the "Sync from Sheet" import. */
 export async function getSheetOrders(force = false): Promise<SalesOrder[]> {
   const p = await getParsed(force);
-  return p.sheetOrders;
+  return filterRemovedRows(p.sheetOrders);
 }
 
 /** Dashboard recomputed with a custom (database-backed) orders list. */

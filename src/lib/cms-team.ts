@@ -11,11 +11,9 @@ export const CMS_SALES_TEAM: string[] = [
   "Mubarok Hosen",
   "Tashiba",
   "Asif Ibne Kamal",
-  "Minal Mridha Nayan",
   "Srabonti Ghosh Diba",
   "Rakibul Islam",
   "Kaniz Fatema",
-  "Md Rifat Hossain",
   "Rakib Md Osman Faruque",
   "Md. Anisur Rahman",
   "Ishtiak Ahmed",
@@ -42,7 +40,30 @@ export function normKey(s: string): string {
     .trim();
 }
 
+/**
+ * Members removed from the team at the manager's request. They stay out of
+ * every dashboard surface — member lists, KPIs, the Orders tab and the CMS
+ * filter — even though their old sheet rows keep coming back with every
+ * "Sync from Sheet" (the sheet itself is not editable from here).
+ * Matching is punctuation tolerant via normKey, so "Md. Rifat Hossain"
+ * (sheet spelling) hits the same blocklist entry as "Md Rifat Hossain".
+ */
+export const REMOVED_MEMBERS: string[] = ["Md Rifat Hossain", "Minal Mridha Nayan"];
+
+const REMOVED_KEYS = new Set(REMOVED_MEMBERS.map(normKey));
+
+/** True if this person was removed from the team and must not appear anywhere. */
+export function isRemovedMember(name: string): boolean {
+  return REMOVED_KEYS.has(normKey(name));
+}
+
+/** Drop orders/targets belonging to removed members from any row list. */
+export function filterRemovedRows<T extends { employee?: string; name?: string }>(rows: T[]): T[] {
+  return rows.filter((r) => !(r.employee && isRemovedMember(r.employee)) && !(r.name && isRemovedMember(r.name)));
+}
+
 const CMS_KEYS = new Set(CMS_SALES_TEAM.map(normKey));
+for (const k of REMOVED_KEYS) CMS_KEYS.delete(k);
 
 /** True if the given (sheet/import) member name belongs to the CMS sales roster. */
 export function isCmsSalesMember(name: string): boolean {
