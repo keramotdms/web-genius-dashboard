@@ -129,6 +129,8 @@ export interface RosterStation extends ParsedStation {
   assignedMembers: RosterMember[];
   memberCount: number;
   missingShifts: RosterShift[];
+  /** shifts held by 2+ members in this station — breaks the 3×3 rule */
+  duplicateShifts: RosterShift[];
   isRuleValid: boolean;
   /** how many profiles the station has — filled even when names are stripped */
   profileCount?: number;
@@ -321,11 +323,31 @@ export function computeRoster(stations: ParsedStation[]): RosterStation[] {
 
     const coveredShifts = new Set(assignedMembers.map((m) => m.shift));
     const missingShifts = ALL_SHIFTS.filter((s) => !coveredShifts.has(s));
+    const duplicateShifts = ALL_SHIFTS.filter(
+      (s) => assignedMembers.filter((m) => m.shift === s).length > 1
+    );
     const memberCount = assignedMembers.length;
+    // Rules: exactly 3 members AND all 3 shifts covered AND no shift doubled.
+    // (With 3 members "no duplicates" and "all covered" are equivalent, but a
+    // station with 2 or 4+ members can satisfy one and break the other.)
     const isRuleValid = memberCount === 3 && missingShifts.length === 0;
 
-    return { ...st, assignedMembers, memberCount, missingShifts, isRuleValid };
+    return { ...st, assignedMembers, memberCount, missingShifts, duplicateShifts, isRuleValid };
   });
+}
+
+/**
+ * Members currently holding each shift in a station. This is the lookup for
+ * the one-shift-per-member rule: before a POST can give `shift` to `member`,
+ * the shift must be free (or held only by `member` themself, who is excluded
+ * by the caller).
+ */
+export function shiftHoldersMap(st: RosterStation): Map<RosterShift, string[]> {
+  const map = new Map<RosterShift, string[]>(ALL_SHIFTS.map((s) => [s, [] as string[]]));
+  for (const m of st.assignedMembers) {
+    map.get(m.shift)?.push(m.name);
+  }
+  return map;
 }
 
 export function computeStats(stations: RosterStation[]): RosterStats {

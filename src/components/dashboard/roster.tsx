@@ -17,10 +17,15 @@
  *    gets a shift menu (POST/DELETE /api/roster/shift). Assignments are
  *    stored in RosterShiftOverride and applied on top of every sheet
  *    re-sync; everyone else sees the sheet/auto shifts read-only.
+ * 3. Roster rules (3 members per station, 3 different shifts, no shift
+ *    doubled) are enforced server-side: the API refuses to put two members
+ *    of one station on the same shift, and offers an explicit duty SWAP
+ *    instead when the target shift is already held. The UI mirrors this —
+ *    taken shifts render as "Swap with <name>".
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ALL_SHIFTS, stationKeyOf } from "@/lib/roster";
+import { ALL_SHIFTS, shiftHoldersMap, stationKeyOf } from "@/lib/roster";
 import type { RosterApiResponse, RosterMember, RosterShift, RosterStation } from "@/lib/roster";
 import { useAdmin } from "@/hooks/use-admin";
 import { useToast } from "@/hooks/use-toast";
@@ -36,8 +41,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
+  AlertTriangle,
+  ArrowLeftRight,
   Building2,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Layers,
@@ -57,12 +65,32 @@ import {
 
 function shiftBadgeClass(shift: RosterShift): string {
   if (shift === "Morning") {
-    return "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-800";
+    return "bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-800";
   }
   if (shift === "Evening") {
-    return "bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-200 dark:border-indigo-800";
+    return "bg-indigo-100 text-indigo-900 border-indigo-300 dark:bg-indigo-950/50 dark:text-indigo-200 dark:border-indigo-800";
   }
-  return "bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600";
+  return "bg-slate-200 text-slate-900 border-slate-400 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600";
+}
+
+/** Right-hand text for the 3-members / 3-shifts rule badge. */
+function ruleStatusText(st: RosterStation): string {
+  if (st.isRuleValid && st.duplicateShifts.length === 0) return "3/3 Shifts Covered";
+  const parts: string[] = [];
+  for (const d of st.duplicateShifts) {
+    const n = st.assignedMembers.filter((m) => m.shift === d).length;
+    parts.push(`${d} ×${n}`);
+  }
+  if (st.missingShifts.length > 0) parts.push(`Missing: ${st.missingShifts.join(", ")}`);
+  return parts.join(" · ") || "Rule break";
+}
+
+/** Short per-station problem text for the summary banner. */
+function ruleBreakText(st: RosterStation): string {
+  const bits: string[] = [`${st.memberCount}/3 member`];
+  const status = ruleStatusText(st);
+  if (status !== "3/3 Shifts Covered") bits.push(status.toLowerCase());
+  return `${st.stationName}: ${bits.join(", ")}`;
 }
 
 function ShiftIcon({ shift, className }: { shift: RosterShift; className?: string }) {
@@ -126,6 +154,8 @@ function StationCard({
   onToggleProfiles: () => void;
 }) {
   const isElite = station.group === "Elite Station";
+  // who holds which shift — powers the swap hints (rule: ek shift-e ek jon)
+  const holdersByShift = shiftHoldersMap(station);
   return (
     <div
       className={`flex flex-col overflow-hidden rounded-xl bg-card text-foreground transition-all ${
@@ -157,22 +187,18 @@ function StationCard({
       </div>
 
       <div className="flex-1 space-y-3 p-5">
-        {/* 3/3 shift rule badge */}
+        {/* 3-members / 3-shifts rule badge */}
         <div
           className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-medium ${
-            station.isRuleValid
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
-              : "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+            station.isRuleValid && station.duplicateShifts.length === 0
+              ? "border-emerald-300 bg-emerald-100 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+              : "border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
           }`}
         >
-          <span>Members: {station.memberCount}/3</span>
           <span>
-            {station.isRuleValid
-              ? "3/3 Shifts Covered"
-              : station.missingShifts.length > 0
-                ? `Missing: ${station.missingShifts.join(", ")}`
-                : "Duplicate shift assigned"}
+            Members: {station.memberCount}/3{station.memberCount !== 3 && " — 3 jon howa dorkar"}
           </span>
+          <span>{ruleStatusText(station)}</span>
         </div>
 
         {visibleMembers.length === 0 ? (
@@ -181,7 +207,7 @@ function StationCard({
           visibleMembers.map((member) => (
             <div
               key={member.key}
-              className="flex flex-col justify-between gap-2 rounded-lg border border-border bg-muted/40 p-3 transition-colors hover:bg-muted sm:flex-row sm:items-center"
+              className="flex flex-col justify-between gap-2 rounded-lg border border-border bg-muted p-3 transition-colors hover:bg-accent sm:flex-row sm:items-center dark:bg-muted/40 dark:hover:bg-muted/70"
             >
               <div className="flex min-w-0 items-center gap-2">
                 <span className="truncate text-sm font-medium text-foreground">{member.name}</span>
@@ -202,7 +228,7 @@ function StationCard({
                         title={
                           member.adminShift
                             ? `Admin-assigned — sheet-e chilo: ${member.persistedShift ?? "auto"}`
-                            : "Shift assign/change korte click korun"
+                            : "Shift assign korte click korun — free shift-e boshbe, karo jaygay thakle swap hobe"
                         }
                         className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-all hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-60 ${shiftBadgeClass(
                           member.shift
@@ -213,25 +239,52 @@ function StationCard({
                         <ChevronDown className="h-3 w-3 opacity-60" />
                       </button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-44">
+                    <DropdownMenuContent align="end" className="w-56">
                       <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
                         Shift assign — {member.name}
                       </DropdownMenuLabel>
                       <DropdownMenuSeparator />
-                      {ALL_SHIFTS.map((sh) => (
-                        <DropdownMenuItem
-                          key={sh}
-                          disabled={sh === member.shift}
-                          onClick={() => onAssignShift(station, member, sh)}
-                          className="gap-2 text-xs"
-                        >
-                          <ShiftIcon shift={sh} />
-                          {sh}
-                          {sh === member.shift && (
-                            <Check className="ml-auto h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                          )}
-                        </DropdownMenuItem>
-                      ))}
+                      {ALL_SHIFTS.map((sh) => {
+                        const holders = (holdersByShift.get(sh) ?? []).filter(
+                          (n) => n !== member.name
+                        );
+                        const takenCount = holders.length;
+                        const isOwn = sh === member.shift;
+                        return (
+                          <DropdownMenuItem
+                            key={sh}
+                            disabled={isOwn || takenCount > 1}
+                            onClick={() => onAssignShift(station, member, sh)}
+                            title={
+                              isOwn
+                                ? "Ekhon ei shift-ei ache"
+                                : takenCount > 1
+                                  ? `${sh} shift-e ${takenCount} jon ache — age sheet-e duplicate thik korun`
+                                  : takenCount === 1
+                                    ? `Swap: ${holders[0]} er shift ${member.shift}-e chole jabe`
+                                    : undefined
+                            }
+                            className="gap-2 text-xs"
+                          >
+                            <ShiftIcon shift={sh} />
+                            {sh}
+                            {isOwn ? (
+                              <Check className="ml-auto h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                            ) : takenCount > 0 ? (
+                              takenCount > 1 ? (
+                                <span className="ml-auto text-[10px] font-medium text-muted-foreground">
+                                  {takenCount} jon
+                                </span>
+                              ) : (
+                                <span className="ml-auto inline-flex items-center gap-1 text-[10px] font-medium text-muted-foreground">
+                                  <ArrowLeftRight className="h-3 w-3" />
+                                  swap · {holders[0].split(" ")[0]}
+                                </span>
+                              )
+                            ) : null}
+                          </DropdownMenuItem>
+                        );
+                      })}
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
                         disabled={!member.adminShift}
@@ -243,7 +296,7 @@ function StationCard({
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                ) : (
+                ) :(
                   <div
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold ${shiftBadgeClass(
                       member.shift
@@ -443,7 +496,8 @@ export default function Roster() {
   const toggleProfiles = (stationId: string) =>
     setExpandedProfiles((prev) => ({ ...prev, [stationId]: !prev[stationId] }));
 
-  /** admin assigns/reverts a member's shift — DB override survives sheet re-syncs */
+  /** admin assigns/swaps/reverts a member's shift — DB override survives sheet re-syncs.
+   *  Taken shift + swap intent → server atomically exchanges duties (rule 2 kept). */
   const assignShift = useCallback(
     async (station: RosterStation, member: RosterMember, shift: RosterShift | null) => {
       if (!payload?.isAdmin) return;
@@ -454,21 +508,32 @@ export default function Roster() {
           ? await fetch("/api/roster/shift", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ stationKey, memberName: member.name, shift }),
+              body: JSON.stringify({ stationKey, memberName: member.name, shift, swap: true }),
             })
           : await fetch(
               `/api/roster/shift?stationKey=${encodeURIComponent(stationKey)}&memberName=${encodeURIComponent(member.name)}`,
               { method: "DELETE" }
             );
-        const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        const json = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+          swap?: { member: string; to: RosterShift } | null;
+        };
         if (!res.ok || !json.ok) throw new Error(json.error ?? "Shift assign kora jayni");
         await load(true);
-        toast({
-          title: shift ? "Shift assigned" : "Shift reverted",
-          description: shift
-            ? `${member.name} → ${shift}`
-            : `${member.name} abar sheet/auto shift-e ferot gele.`,
-        });
+        if (shift && json.swap) {
+          toast({
+            title: "Shift swap hoyeche",
+            description: `${member.name} → ${shift} · ${json.swap.member} → ${json.swap.to}`,
+          });
+        } else {
+          toast({
+            title: shift ? "Shift assigned" : "Shift reverted",
+            description: shift
+              ? `${member.name} → ${shift}`
+              : `${member.name} abar sheet/auto shift-e ferot gele.`,
+          });
+        }
       } catch (e) {
         toast({
           title: "Shift assign failed",
@@ -528,7 +593,7 @@ export default function Roster() {
 
       {/* stale / error banner */}
       {payload?.stale && payload.error && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+        <div className="rounded-lg border border-amber-300 bg-amber-100 px-4 py-2.5 text-xs font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
           {payload.error}
         </div>
       )}
@@ -562,26 +627,26 @@ export default function Roster() {
               </div>
               <div className="mt-1 text-2xl font-bold text-foreground">{stats.totalMembers}</div>
             </div>
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 shadow-sm dark:border-amber-800 dark:bg-amber-950/40">
-              <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-amber-800 dark:text-amber-200">
-                <Sun className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+            <div className="rounded-xl border border-amber-300 bg-amber-100 p-4 shadow-sm dark:border-amber-800 dark:bg-amber-950/40">
+              <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-amber-900 dark:text-amber-200">
+                <Sun className="h-3.5 w-3.5 text-amber-700 dark:text-amber-400" />
                 Morning Shift
               </div>
-              <div className="mt-1 text-2xl font-bold text-amber-900 dark:text-amber-100">{stats.morning}</div>
+              <div className="mt-1 text-2xl font-bold text-amber-950 dark:text-amber-100">{stats.morning}</div>
             </div>
-            <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 shadow-sm dark:border-indigo-800 dark:bg-indigo-950/40">
-              <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-indigo-800 dark:text-indigo-200">
-                <Sunset className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+            <div className="rounded-xl border border-indigo-300 bg-indigo-100 p-4 shadow-sm dark:border-indigo-800 dark:bg-indigo-950/40">
+              <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-indigo-900 dark:text-indigo-200">
+                <Sunset className="h-3.5 w-3.5 text-indigo-700 dark:text-indigo-400" />
                 Evening Shift
               </div>
-              <div className="mt-1 text-2xl font-bold text-indigo-900 dark:text-indigo-100">{stats.evening}</div>
+              <div className="mt-1 text-2xl font-bold text-indigo-950 dark:text-indigo-100">{stats.evening}</div>
             </div>
-            <div className="col-span-2 rounded-xl border border-slate-300 bg-slate-100 p-4 shadow-sm sm:col-span-1 dark:border-slate-600 dark:bg-slate-800/60">
-              <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-slate-700 dark:text-slate-200">
-                <Moon className="h-3.5 w-3.5 text-slate-600 dark:text-slate-300" />
+            <div className="col-span-2 rounded-xl border border-slate-400 bg-slate-200 p-4 shadow-sm sm:col-span-1 dark:border-slate-600 dark:bg-slate-800/60">
+              <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                <Moon className="h-3.5 w-3.5 text-slate-700 dark:text-slate-300" />
                 Night Shift
               </div>
-              <div className="mt-1 text-2xl font-bold text-slate-900 dark:text-slate-50">{stats.night}</div>
+              <div className="mt-1 text-2xl font-bold text-slate-950 dark:text-slate-50">{stats.night}</div>
             </div>
           </div>
         )
@@ -601,7 +666,7 @@ export default function Roster() {
             <GroupShiftButton
               active={groupFilter === "Elite Station"}
               onClick={() => setGroupFilter("Elite Station")}
-              activeClass="border border-amber-400/60 bg-emerald-800 text-amber-300 shadow-sm"
+              activeClass="bg-emerald-700 text-amber-50 shadow-sm dark:border dark:border-amber-400/60 dark:bg-emerald-800 dark:text-amber-300"
             >
               Elite Station
             </GroupShiftButton>
@@ -640,6 +705,34 @@ export default function Roster() {
         </div>
       )}
 
+      {/* roster rules summary — 3 members per station, 3 different shifts */}
+      {!loading && stations.length > 0 && (() => {
+        const breaks = stations.filter((s) => !s.isRuleValid || s.duplicateShifts.length > 0);
+        return breaks.length === 0 ? (
+          <div className="flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-100 px-4 py-2.5 text-xs font-medium text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            Roster rules OK — {stations.length}/{stations.length} station-e 3 jon member, prottek shift-e ekjon kore duty korche.
+          </div>
+        ) : (
+          <div className="rounded-xl border border-amber-300 bg-amber-100 px-4 py-2.5 text-xs font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              Roster rules break hocche — {breaks.length} ta station:
+            </div>
+            <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 pl-6">
+              {breaks.map((s) => (
+                <span key={s.id}>
+                  {s.group === "Elite Station" ? "Elite" : "Next-Up"} {ruleBreakText(s)}
+                </span>
+              ))}
+            </div>
+            <p className="mt-1.5 pl-6 text-[11px] font-normal opacity-80">
+              Member gulo roster sheet theke ashe — sheet-e 3 jon kore add/remove korle sync-er por ekhane auto-thik hoye jabe.
+            </p>
+          </div>
+        );
+      })()}
+
       {/* station grid */}
       {loading && !payload ? (
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
@@ -672,8 +765,8 @@ export default function Roster() {
 
       <p className="text-center text-xs text-muted-foreground">
         {payload?.isAdmin
-          ? "Admin tip: member-er shift badge-e click korle Morning/Evening/Night assign kora jay — assignment sheet re-sync-eo thakbe. Badge-er halka amber ring mane admin-assigned."
-          : "Ekta station-e 3 jon — Morning, Evening, Night. Shift badlatte hole roster sheet-e kore niben; dashboard-e porer sync e update chole ashbe."}
+          ? "Admin tip: shift badge-e click korle Morning/Evening/Night assign kora jay. Karo jaygay shift thakle duty SWAP hoy (dujoner duty bodle) — ek shift-e kokhono 2 jon boshbe na. Badge-er halka amber ring mane admin-assigned."
+          : "Ekta station-e 3 jon — Morning, Evening, Night, kokhono ek-i shift-e ek-er beshi na. Shift badlatte hole roster sheet-e kore niben; dashboard-e porer sync e update chole ashbe."}
       </p>
     </div>
   );

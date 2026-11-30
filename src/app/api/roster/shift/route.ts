@@ -1,6 +1,6 @@
 /**
  * POST /api/roster/shift   — admin assigns a roster member's shift from the
- *                            dashboard: { stationKey, memberName, shift }
+ *                            dashboard: { stationKey, memberName, shift, swap? }
  * DELETE /api/roster/shift — removes the override (revert to the sheet pin
  *                            / auto-assign): ?stationKey=…&memberName=…
  *
@@ -8,11 +8,23 @@
  * the RosterShiftOverride table and are applied by GET /api/roster on top of
  * every fresh sheet sync, so the sheet stays the source of truth for members
  * & profiles while the shift line can be managed right here.
+ *
+ * ROSTER RULES (server-enforced):
+ *   R1 — every station has exactly 3 members  (sheet-managed; surfaced in the
+ *        UI, members cannot be added from the dashboard)
+ *   R2 — the 3 members cover 3 DIFFERENT shifts: a plain POST that would put
+ *        two members of the same station on the same shift is rejected 409.
+ *        With `swap: true` (or implicitly, when the target shift is held by
+ *        exactly one other member) the assignment becomes a duty exchange:
+ *        the holder moves to the requester's current shift, atomically, so a
+ *        valid station stays valid. The dashboard can never manufacture a
+ *        duplicate shift, and it can never turn a clean station dirty.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { db, ensureSchema } from "@/lib/db";
 import { isAdmin } from "@/lib/admin-auth";
-import { ALL_SHIFTS, type RosterShift } from "@/lib/roster";
+import { ALL_SHIFTS, type RosterShift, shiftHoldersMap } from "@/lib/roster";
+import { getComputedRoster } from "@/lib/roster-data";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +39,15 @@ async function guard(): Promise<NextResponse | null> {
   return null;
 }
 
+/** total duplicate-shift instances ("Morning ×2" + "Night ×3" → 3). */
+function duplicateInstances(pairs: { name: string; shift: RosterShift }[]): number {
+  const counts = new Map<RosterShift, number>();
+  for (const p of pairs) counts.set(p.shift, (counts.get(p.shift) ?? 0) + 1);
+  let dup = 0;
+  for (const n of counts.values()) if (n > 1) dup += n - 1;
+  return dup;
+}
+
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const denied = await guard();
   if (denied) return denied;
@@ -35,10 +56,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       stationKey?: unknown;
       memberName?: unknown;
       shift?: unknown;
+      swap?: unknown;
     };
     const stationKey = clean(body.stationKey, 200);
     const memberName = clean(body.memberName, 120);
     const shift = clean(body.shift, 20) as RosterShift;
+    const swapRequested = body.swap === true;
     if (!stationKey || !memberName) {
       return NextResponse.json(
         { ok: false, error: "stationKey and memberName are required." },
@@ -51,13 +74,116 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         { status: 400 }
       );
     }
-    await ensureSchema();
-    const override = await db.rosterShiftOverride.upsert({
-      where: { stationKey_memberName: { stationKey, memberName } },
-      create: { stationKey, memberName, shift },
-      update: { shift },
+
+    // R2 — validate against the live roster (sheet + existing overrides),
+    // the same pipeline the UI renders, before writing anything.
+    const { stations } = await getComputedRoster();
+    const station = stations.find((st) => `${st.group}::${st.stationName}` === stationKey);
+    if (!station) {
+      return NextResponse.json(
+        { ok: false, error: "Station ta current roster-e pawa jayni — sheet refresh hoyeche kina dekhun." },
+        { status: 404 }
+      );
+    }
+    const member = station.assignedMembers.find((m) => m.name === memberName);
+    if (!member) {
+      return NextResponse.json(
+        { ok: false, error: `${memberName} ke ei station-e pawa jayni — sheet-e name bodlachhe kina dekhun.` },
+        { status: 404 }
+      );
+    }
+    if (member.shift === shift) {
+      return NextResponse.json(
+        { ok: false, error: `${memberName} already on the ${shift} shift.` },
+        { status: 400 }
+      );
+    }
+
+    const holders = (shiftHoldersMap(station).get(shift) ?? []).filter((n) => n !== memberName);
+
+    if (holders.length === 0) {
+      // free shift — plain assignment, no duplicate possible
+      await ensureSchema();
+      const override = await db.rosterShiftOverride.upsert({
+        where: { stationKey_memberName: { stationKey, memberName } },
+        create: { stationKey, memberName, shift },
+        update: { shift },
+      });
+      return NextResponse.json({ ok: true, override, swap: null });
+    }
+
+    if (holders.length > 1) {
+      // station already runs a duplicate shift (sheet data) — a single target
+      // is ambiguous; the sheet must fix that first
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `${shift} shift-e ekhon ${holders.length} jon ache (${holders.join(", ")}) — age sheet-e duplicate ta thik korun.`,
+          ruleConflict: { shift, holder: holders[0] },
+        },
+        { status: 409 }
+      );
+    }
+
+    const other = holders[0];
+    const otherMember = station.assignedMembers.find((m) => m.name === other);
+    const memberOldShift = member.shift;
+    if (!otherMember) {
+      return NextResponse.json(
+        { ok: false, error: "Shift holder ta roster-e pawa jayni — refresh kore abar try korun." },
+        { status: 409 }
+      );
+    }
+    if (!swapRequested) {
+      // target occupied and no swap intent — reject so a silent click can
+      // never overwrite someone else's duty
+      return NextResponse.json(
+        {
+          ok: false,
+          swapAvailable: true,
+          error: `${other} already has the ${shift} shift — swap korle tar duty ${memberOldShift}-e chole jabe (Roster Rule 2).`,
+          ruleConflict: { shift, holder: other },
+        },
+        { status: 409 }
+      );
+    }
+
+    // swap safety: simulate both moves — duplicate count must not increase
+    const simulated = station.assignedMembers.map((m) => {
+      if (m.name === memberName) return { name: m.name, shift };
+      if (m.name === other) return { name: m.name, shift: memberOldShift };
+      return { name: m.name, shift: m.shift };
     });
-    return NextResponse.json({ ok: true, override });
+    if (duplicateInstances(simulated) > duplicateInstances(station.assignedMembers)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `Ei swap-e ekta shift duplicate hobe — ${other} er ${memberOldShift} shift arkeu ache. Age oi shift khali korun.`,
+          ruleConflict: { shift, holder: other },
+        },
+        { status: 409 }
+      );
+    }
+
+    await ensureSchema();
+    const [override, swappedOverride] = await db.$transaction([
+      db.rosterShiftOverride.upsert({
+        where: { stationKey_memberName: { stationKey, memberName } },
+        create: { stationKey, memberName, shift },
+        update: { shift },
+      }),
+      db.rosterShiftOverride.upsert({
+        where: { stationKey_memberName: { stationKey, memberName: other } },
+        create: { stationKey, memberName: other, shift: memberOldShift },
+        update: { shift: memberOldShift },
+      }),
+    ]);
+    return NextResponse.json({
+      ok: true,
+      override,
+      swappedOverride,
+      swap: { member: other, from: shift, to: memberOldShift },
+    });
   } catch (e) {
     console.error("POST /api/roster/shift failed:", e);
     return NextResponse.json({ ok: false, error: "Could not assign the shift." }, { status: 500 });

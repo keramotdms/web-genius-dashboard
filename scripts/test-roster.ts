@@ -15,6 +15,7 @@ import {
   parseMemberEntry,
   parseProfileEntry,
   parseStations,
+  shiftHoldersMap,
   stationKeyOf,
   type GridPayload,
 } from "../src/lib/roster";
@@ -175,6 +176,27 @@ const ghost = buildRoster(grid, [{ stationKey: s6key, memberName: "Nobody Here",
 check("override: unknown member ignored", ghost.stats.totalMembers, 28);
 check("override: fresh parse not mutated", freshParsed.find((s) => s.stationName === "Station - 6")!.members[0].persistedShift, "Evening");
 check("override: applyShiftOverrides returns same ref when empty", applyShiftOverrides(freshParsed, []).length, freshParsed.length);
+
+/* ---------- roster rules: duplicates & shift holders ---------- */
+
+check("rules: no duplicates on the published sheet", full.filter((s) => s.duplicateShifts.length > 0).length, 0);
+check("rules: valid stations count", full.filter((s) => s.isRuleValid).length, 9);
+check("rules: invalid station is Next-Up S6", full.find((s) => !s.isRuleValid)!.stationName, "Station - 6");
+check("rules: S6 missing shifts", full.find((s) => !s.isRuleValid)!.missingShifts.join(","), "Morning,Night");
+
+const rulesS1 = full.find((s) => s.group === "Elite Station" && s.stationName === "Station - 1")!;
+const holders = shiftHoldersMap(rulesS1);
+check("holders: map covers all 3 shifts", [...holders.keys()].join(","), "Morning,Evening,Night");
+check("holders: night holder is Keramot", holders.get("Night")!.join("|"), "Md. Keramot Ali");
+check("holders: counts sum to member count", [...holders.values()].reduce((n, v) => n + v.length, 0), rulesS1.memberCount);
+check("holders: empty station → all lists empty", shiftHoldersMap({ ...rulesS1, assignedMembers: [] }).get("Morning")!.length, 0);
+
+// duplicateShifts recomputes when an override doubles a shift
+const e2dup = buildRoster(grid, [
+  { stationKey: stationKeyOf("Elite Station", "Station - 2"), memberName: e2raw.members[0].name, shift: "Night" },
+]).stations.find((s) => s.group === "Elite Station" && s.stationName === "Station - 2")!;
+check("rules: duplicate detected on doubled pin", e2dup.duplicateShifts.join(","), "Night");
+check("rules: clean station reports no duplicates", rulesS1.duplicateShifts.join(","), "");
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);
