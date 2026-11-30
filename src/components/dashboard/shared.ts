@@ -1,4 +1,4 @@
-/* Data colour TOKENS — one muted categorical palette tuned for the dark canvas.
+/* Data colour TOKENS — one muted categorical palette per theme.
    Amber (the accent) leads because the lead series IS the subject — revenue;
    the steel-blue family carries context so nothing competes with actions.
    No violet/purple/pink: the page design never wears them (taste rule).
@@ -6,9 +6,12 @@
    --muted-foreground, --popover, --card-foreground). They live here as
    literals on purpose: recharts passes colours as SVG presentation
    attributes and inline styles, which need concrete values — var() in an
-   attribute is not reliable across browsers. When you retheme globals.css,
-   re-tune this file in the same commit. */
-export const CHART_COLORS = [
+   attribute is not reliable across browsers. Components read them through
+   getChartColors/getChartUI with the theme from useTheme(), so a theme
+   toggle re-renders every chart with the right literals. */
+export type ChartTheme = "dark" | "light";
+
+const CHART_COLORS_DARK = [
   "#fbbf24", // amber-400 — lead (the subject: revenue/sales)
   "#60a5fa", // blue-400 — context
   "#8fa3c0", // steel-300
@@ -21,9 +24,27 @@ export const CHART_COLORS = [
   "#67e8f9", // cyan-300
 ];
 
-/* Shared chart chrome for the Signal theme — grid, ticks, tooltip panel.
+/* Light canvas: -600/-700 shades — 300/400-level pastels wash out on white. */
+const CHART_COLORS_LIGHT = [
+  "#d97706", // amber-600 — lead
+  "#2563eb", // blue-600 — context
+  "#64748b", // steel-500
+  "#0891b2", // cyan-600
+  "#059669", // emerald-600
+  "#b45309", // amber-700
+  "#475569", // steel-600
+  "#0284c7", // sky-600
+  "#ea580c", // orange-600
+  "#0e7490", // cyan-700
+];
+
+export function getChartColors(theme: ChartTheme) {
+  return theme === "dark" ? CHART_COLORS_DARK : CHART_COLORS_LIGHT;
+}
+
+/* Shared chart chrome — grid, ticks, tooltip panel, per theme.
    Every chart reads these so all axes and tooltips stay one system. */
-export const CHART_UI = {
+const CHART_UI_DARK = {
   grid: "#1e2a44",
   tick: "#9db0d0",
   tickStrong: "#edf1fa",
@@ -42,6 +63,29 @@ export const CHART_UI = {
     boxShadow: "0 8px 24px -8px rgb(0 0 0 / 0.6)",
   },
 } as const;
+
+const CHART_UI_LIGHT = {
+  grid: "#dde4f0",
+  tick: "#52617c",
+  tickStrong: "#1b2537",
+  cursor: "#eef2f8",
+  sales: "#d97706",
+  targetLine: "#64748b",
+  targetBar: "#c3cfdf",
+  barRest: "#7c8fb0",
+  tooltip: {
+    backgroundColor: "#ffffff",
+    border: "1px solid #dbe2ee",
+    borderRadius: "10px",
+    color: "#1b2537",
+    fontSize: "12px",
+    boxShadow: "0 8px 24px -8px rgb(15 23 42 / 0.18)",
+  },
+} as const;
+
+export function getChartUI(theme: ChartTheme) {
+  return theme === "dark" ? CHART_UI_DARK : CHART_UI_LIGHT;
+}
 
 export function money(n: number, digits = 0): string {
   return new Intl.NumberFormat("en-US", {
@@ -76,8 +120,10 @@ export function timeAgo(iso: string): string {
   return `${Math.floor(hours / 24)}d ago`;
 }
 
-/* Platform badges — dark tonal tints (bg 500/10 · text 300 · border 500/20),
-   flat, no gradients, one formula for every hue. */
+/* Platform badges — tonal tints (bg 400/10 · text 300 · border 400/25),
+   flat, no gradients, one formula for every hue. On the light canvas the
+   300/400 palette vars are remapped to -700 shades in globals.css, so the
+   same classes stay readable without per-theme strings here. */
 const PLATFORM_STYLES: Record<string, string> = {
   Shopify: "bg-emerald-400/10 text-emerald-300 border-emerald-400/25",
   WordPress: "bg-cyan-400/10 text-cyan-300 border-cyan-400/25",
@@ -91,7 +137,7 @@ export function platformClass(p: string): string {
   return PLATFORM_STYLES[p] ?? PLATFORM_STYLES.Other;
 }
 
-/** Badge colors for the 20 website categories — one dark tonal rotating palette. */
+/** Badge colors for the 20 website categories — one tonal rotating palette. */
 export function websiteCategoryClass(t: string): string {
   const map: Record<string, string> = {
     "E-commerce Based (Product Selling) Website": "bg-emerald-400/10 text-emerald-300 border-emerald-400/25",
@@ -118,7 +164,7 @@ export function websiteCategoryClass(t: string): string {
   return map[t] ?? "bg-secondary text-secondary-foreground/70 border-border italic";
 }
 
-/** Badge colors for the big-client hunting labels — flat dark tints, no gradients. */
+/** Badge colors for the big-client hunting labels — flat tints, no gradients. */
 export function siteLabelClass(label: string): string {
   const map: Record<string, string> = {
     "Premium Website": "bg-amber-400/10 text-amber-300 border-amber-400/30",

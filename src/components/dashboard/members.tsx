@@ -3,7 +3,8 @@
 import { useMemo, useState } from "react";
 import type { DashboardData, MemberPerf } from "@/lib/types";
 import { CMS_SALES_TEAM, isCmsSalesMember, normKey } from "@/lib/cms-team";
-import { CHART_COLORS, CHART_UI, money, pct } from "@/components/dashboard/shared";
+import { useTheme } from "@/hooks/use-theme";
+import { getChartColors, getChartUI, money, pct } from "@/components/dashboard/shared";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
@@ -70,6 +71,9 @@ function TeamChip({
 }
 
 export default function Members({ data }: { data: DashboardData }) {
+  const { theme } = useTheme();
+  const chart = getChartUI(theme);
+  const chartColors = getChartColors(theme);
   const [sortKey, setSortKey] = useState<SortKey>("achievement");
   const [asc, setAsc] = useState(false);
   const [teamFilter, setTeamFilter] = useState<TeamFilter>("all");
@@ -267,7 +271,7 @@ export default function Members({ data }: { data: DashboardData }) {
               { icon: MessageSquareQuote, chip: "bg-accent text-accent-foreground", label: "Queries handled", value: String(funnel.queries), sub: "tracked on the dashboard sheet" },
               { icon: Target, chip: "bg-emerald-400/10 text-emerald-300", label: "Queries converted", value: String(funnel.converted), sub: `${pct(funnel.convRate)} of all queries` },
               { icon: ClipboardList, chip: "bg-amber-400/10 text-amber-300", label: "Query-sourced sales", value: money(funnel.queryRevenue), sub: `${funnel.queryOrders} orders from Conversion/Query` },
-              { icon: Send, chip: "bg-white/[0.06] text-foreground/70", label: "Brief-sourced sales", value: money(funnel.briefRevenue), sub: `${funnel.briefOrders} orders from Brief/Invitation` },
+              { icon: Send, chip: "bg-accent/60 text-accent-foreground", label: "Brief-sourced sales", value: money(funnel.briefRevenue), sub: `${funnel.briefOrders} orders from Brief/Invitation` },
             ].map((c) => (
               <div key={c.label} className="rounded-lg border bg-card p-3">
                 <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
@@ -315,7 +319,7 @@ export default function Members({ data }: { data: DashboardData }) {
                       <span className="inline-flex items-center gap-2">
                         <span
                           className="h-2.5 w-2.5 rounded-full"
-                          style={{ background: CHART_COLORS[i % CHART_COLORS.length] }}
+                          style={{ background: chartColors[i % chartColors.length] }}
                         />
                         {s.source}
                       </span>
@@ -355,15 +359,15 @@ export default function Members({ data }: { data: DashboardData }) {
         <CardContent className="h-[380px]">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={chartData} layout="vertical" margin={{ top: 0, right: 24, left: 10, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke={CHART_UI.grid} />
-              <XAxis type="number" tick={{ fontSize: 11, fill: CHART_UI.tick }} axisLine={false} tickLine={false} />
-              <YAxis dataKey="name" type="category" width={130} tick={{ fontSize: 11, fill: CHART_UI.tickStrong }} axisLine={false} tickLine={false} />
-              <Tooltip cursor={{ fill: CHART_UI.cursor }} formatter={(v: number) => money(v)} contentStyle={CHART_UI.tooltip} labelStyle={{ color: CHART_UI.tickStrong }} />
+              <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} />
+              <XAxis type="number" tick={{ fontSize: 11, fill: chart.tick }} axisLine={false} tickLine={false} />
+              <YAxis dataKey="name" type="category" width={130} tick={{ fontSize: 11, fill: chart.tickStrong }} axisLine={false} tickLine={false} />
+              <Tooltip cursor={{ fill: chart.cursor }} formatter={(v: number) => money(v)} contentStyle={chart.tooltip} labelStyle={{ color: chart.tickStrong }} />
               <Legend />
-              <Bar dataKey="Target" fill={CHART_UI.targetBar} radius={[0, 4, 4, 0]} barSize={9} />
-              <Bar dataKey="Achievement" fill={CHART_UI.sales} radius={[0, 4, 4, 0]} barSize={9}>
+              <Bar dataKey="Target" fill={chart.targetBar} radius={[0, 4, 4, 0]} barSize={9} />
+              <Bar dataKey="Achievement" fill={chart.sales} radius={[0, 4, 4, 0]} barSize={9}>
                 {chartData.map((_, i) => (
-                  <Cell key={i} fill={CHART_UI.sales} />
+                  <Cell key={i} fill={chart.sales} />
                 ))}
               </Bar>
             </BarChart>
@@ -420,7 +424,7 @@ export default function Members({ data }: { data: DashboardData }) {
                             <Award className="h-4 w-4 text-amber-400" aria-hidden="true" />
                           )}
                           {m.placeholder && (
-                            <span className="rounded-full border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
+                            <span className="rounded-full border border-border bg-accent/60 px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
                               no sheet data yet
                             </span>
                           )}
@@ -464,7 +468,7 @@ export default function Members({ data }: { data: DashboardData }) {
                                 ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-300"
                                 : m.convRatio > 0
                                   ? "border-amber-400/25 bg-amber-400/10 text-amber-300"
-                                  : "border-white/10 bg-white/[0.04] text-muted-foreground"
+                                  : "border-border bg-accent/60 text-muted-foreground"
                             }
                           >
                             {pct(m.convRatio)}

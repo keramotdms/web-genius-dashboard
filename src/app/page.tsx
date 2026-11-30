@@ -26,6 +26,7 @@ import Instructions from "@/components/dashboard/instructions";
 import OrdersManager from "@/components/dashboard/orders-manager";
 import AdminAccess from "@/components/dashboard/admin-access";
 import AdminCms from "@/components/dashboard/admin-cms";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 interface ApiResp {
   ok: boolean;
@@ -193,6 +194,7 @@ export default function Home() {
               <span aria-hidden="true" className={`h-2 w-2 rounded-full ${refreshing || loading ? "bg-sky-400" : "bg-emerald-400"}`} />
               {refreshing ? "Syncing…" : syncTime ? `Synced ${syncTime}` : "Loading…"}
             </Badge>
+            <ThemeToggle />
             <Button size="sm" onClick={() => load(true)} disabled={refreshing}>
               <RefreshCw className={`mr-1 h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
               {refreshing ? "Syncing…" : "Sync now"}
@@ -237,7 +239,7 @@ export default function Home() {
                     key={t.v}
                     value={t.v}
                     aria-label={t.label}
-                    className="gap-2 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-[color,background-color] hover:bg-white/[0.04] hover:text-foreground data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:shadow-[inset_0_0_0_1px_rgb(251_191_36/0.4)]"
+                    className="gap-2 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-[color,background-color] hover:bg-accent hover:text-foreground data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:shadow-[inset_0_0_0_1px_var(--tab-ring)]"
                   >
                     <t.icon className="h-4 w-4" />
                     <span className="hidden sm:inline">{t.label}</span>

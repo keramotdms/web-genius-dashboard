@@ -45,24 +45,34 @@
 
 /*
  * ── "Signal" design tokens — a 60-30-10 system built for low vision ──────
- * The product ships dark-only (the premium look), so :root IS the theme.
+ * Two themes on one system: :root IS the dark theme (the product default,
+ * <html class="dark"> is always rendered server-side), and `html:not(.dark)`
+ * overrides the same tokens with the daylight palette. The ThemeToggle in
+ * the header flips the class and persists it in localStorage ("wg-theme").
  *
- *   PRIMARY 60%  Midnight Indigo — the ground the eye rests on: canvas,
- *                cards, popover, sidebar. Blue-tinted ink, never black-gray.
+ *   PRIMARY 60%  Midnight Indigo (dark) / Daylight mist (light) — the
+ *                ground the eye rests on: canvas, cards, popover, sidebar.
  *   SECONDARY 30% Steel Blue — the structure: hairlines, input edges,
  *                secondary surfaces, muted text, chart context.
  *   ACCENT 10%   Signal Amber — reserved for ACTION: primary CTA buttons,
  *                active tab, focus rings, the anchor figure. Nothing else.
+ *                Dark keeps amber-400 #fbbf24; light deepens it to #c97000
+ *                so the CTA clears the white page at 3.3:1 (non-text AA)
+ *                while its label stays 4.9:1.
  *
  * Why the accent is readable through blur: blur destroys hue detail but
- * preserves luminance. Amber #fbbf24 sits ~10:1 luminance contrast above
- * the indigo ground and is the ONLY surface at that level, so even a
+ * preserves luminance. The amber accent sits far above both grounds in
+ * luminance and is the ONLY interactive surface at that level, so even a
  * viewer who cannot resolve colors still lands on every button and CTA.
  *
  * Status keeps its own hues and never borrows the accent:
  *   emerald = success/delivered · sky = in-progress/processing ·
  *   rose = destructive/cancelled · amber-500 ochre = data-only "yellow
  *   zone" in tables (darker than the accent, never interactive).
+ *   On the light canvas the 300/400-level status hues are remapped to
+ *   their -700 shades (see the palette block below) so every chip label
+ *   keeps ≥4.5:1 on white — the fills and borders follow automatically
+ *   because Tailwind v4 utilities compile to these same --color-* vars.
  */
 :root {
   --radius: 0.75rem;
@@ -100,6 +110,112 @@
   --sidebar-accent-foreground: #edf1fa;
   --sidebar-border: #1e2a44;
   --sidebar-ring: #fbbf24;
+  /* active-tab hairline ring — same hue as the accent, token so both themes tune it */
+  --tab-ring: rgb(251 191 36 / 0.4);
+}
+
+/*
+ * ── Light theme — the same Signal system on a daylight canvas ──────────
+ * Overrides only; remove <html class="dark"> and every token follows.
+ * Contrast-verified (scripts/check-contrast.py): body ink ≥14:1,
+ * muted ≥5.5:1, CTA 4.9:1 label on 3.3:1 ground, status chips ≥4.5:1.
+ */
+html:not(.dark) {
+  color-scheme: light;
+  /* 60% — Daylight mist ground */
+  --background: #f2f5fa;
+  --foreground: #1b2537;
+  --card: #ffffff;
+  --card-foreground: #1b2537;
+  --popover: #ffffff;
+  --popover-foreground: #1b2537;
+  /* 10% — Signal Amber accent, deepened for the white page */
+  --primary: #c97000;
+  --primary-foreground: #221602;
+  /* 30% — Steel Blue structure */
+  --secondary: #e8edf6;
+  --secondary-foreground: #2a3550;
+  --muted: #eef1f7;
+  --muted-foreground: #52617c;
+  --accent: #e9eef6;
+  --accent-foreground: #24304a;
+  --border: #d8e0ee;
+  --input: #7c90ad;
+  --destructive: #e11d48;
+  --ring: #c97000;
+  --chart-1: #d97706; /* amber-600 lead on white */
+  --chart-2: #2563eb;
+  --chart-3: #64748b;
+  --chart-4: #0891b2;
+  --chart-5: #059669;
+  --sidebar: #f7f9fc;
+  --sidebar-foreground: #1b2537;
+  --sidebar-primary: #c97000;
+  --sidebar-primary-foreground: #221602;
+  --sidebar-accent: #e8edf6;
+  --sidebar-accent-foreground: #1b2537;
+  --sidebar-border: #dbe3f0;
+  --sidebar-ring: #c97000;
+  --tab-ring: rgb(201 112 0 / 0.45);
+
+  /* Status-hue remap — Tailwind v4 palette vars. 300/400-level text is
+     unreadable on white (~2:1), so in light mode those vars point at the
+     -700 shade; every text-emerald-300 / bg-amber-400/10 / border-sky-400/25
+     etc. follows automatically. 500/600 levels are left alone. */
+  --color-amber-200: #92400e;
+  --color-amber-300: #b45309;
+  --color-amber-400: #b45309;
+  --color-amber-500: #b45309;
+  --color-rose-300: #be123c;
+  --color-rose-400: #be123c;
+  --color-emerald-300: #047857;
+  --color-emerald-400: #047857;
+  --color-sky-300: #0369a1;
+  --color-sky-400: #0369a1;
+  --color-cyan-300: #0e7490;
+  --color-cyan-400: #0e7490;
+  --color-orange-300: #c2410c;
+  --color-orange-400: #c2410c;
+  --color-yellow-300: #a16207;
+  --color-yellow-400: #a16207;
+  --color-lime-300: #4d7c0f;
+  --color-lime-400: #4d7c0f;
+  --color-green-300: #15803d;
+  --color-green-400: #15803d;
+  --color-blue-300: #1d4ed8;
+  --color-blue-400: #1d4ed8;
+  --color-red-300: #b91c1c;
+  --color-red-400: #b91c1c;
+}
+
+/* Light-theme utility overrides — the dark defaults above stay untouched */
+html:not(.dark) .lift:hover {
+  border-color: #c9d5e8;
+  background-color: #eef3fa;
+}
+html:not(.dark) .lift:active {
+  background-color: #e7edf6;
+}
+html:not(.dark) ::-webkit-scrollbar-thumb {
+  background: #c6d2e4;
+}
+html:not(.dark) ::-webkit-scrollbar-thumb:hover {
+  background: #a9bad2;
+}
+html:not(.dark) ::selection {
+  background: rgb(201 112 0 / 0.22);
+  color: #1b2537;
+}
+html:not(.dark) .panel,
+html:not(.dark) .spotlight {
+  box-shadow:
+    inset 0 1px 0 0 rgb(255 255 255 / 0.8),
+    0 12px 32px -20px rgb(15 23 42 / 0.25);
+}
+html:not(.dark) .spotlight {
+  background-image:
+    radial-gradient(110% 130% at 12% 0%, rgb(201 112 0 / 0.07), transparent 55%),
+    linear-gradient(180deg, rgb(255 255 255 / 0.6), transparent 96px);
 }
 @layer base {
   * {
@@ -110,7 +226,7 @@
   }
 }
 
-/* Slim dark scrollbars — steel thumb, never a rainbow */
+/* Slim scrollbars — steel thumb (dark), mist thumb (light) */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -130,7 +246,9 @@
   color: #fff8e6;
 }
 
-/* ── Interface-quality baseline ──────────────────────────────────────── */
+/* ── Interface-quality baseline ────────────────────────────────────────
+   color-scheme: dark is the product default; the light override lives in
+   the html:not(.dark) token block above (native inputs/scrollbars follow). */
 html {
   color-scheme: dark;
   overflow-x: clip;

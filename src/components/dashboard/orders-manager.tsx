@@ -89,7 +89,7 @@ function statusClass(s: string): string {
   if (t === "delivered") return "bg-emerald-400/10 text-emerald-300 border-emerald-400/25";
   if (t === "wip") return "bg-sky-400/10 text-sky-300 border-sky-400/25";
   if (t === "cancelled") return "bg-rose-400/10 text-rose-300 border-rose-400/25";
-  return "bg-white/[0.06] text-foreground/80 border-white/10";
+  return "bg-accent text-accent-foreground border-border";
 }
 
 export default function OrdersManager({
@@ -316,7 +316,7 @@ export default function OrdersManager({
             <tbody>
               {shown.map((o, i) => (
                 /* sheet rows can repeat an id — index suffix keeps React keys unique */
-                <tr key={`${o.id}-${i}`} className="border-t border-border transition-colors hover:bg-white/[0.03]">
+                <tr key={`${o.id}-${i}`} className="border-t border-border transition-colors hover:bg-accent/50">
                   <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-muted-foreground">{shortDate(o.date)}</td>
                   <td className="px-3 py-2.5">
                     <p className="font-medium text-foreground">{o.orderNo || "—"}</p>

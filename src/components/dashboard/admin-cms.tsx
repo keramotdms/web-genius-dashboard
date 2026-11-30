@@ -95,7 +95,7 @@ async function apiJson<T = Record<string, unknown>>(res: Response): Promise<T & 
 }
 
 const SUB_TAB_TRIGGER =
-  "gap-2 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-[color,background-color] hover:bg-white/[0.04] hover:text-foreground data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:shadow-[inset_0_0_0_1px_rgb(251_191_36/0.4)]";
+  "gap-2 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-[color,background-color] hover:bg-accent hover:text-foreground data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:shadow-[inset_0_0_0_1px_var(--tab-ring)]";
 
 /**
  * Admin CMS — one management console for everything the dashboard contains.

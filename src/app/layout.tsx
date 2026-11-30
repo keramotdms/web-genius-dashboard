@@ -35,10 +35,22 @@ export const metadata: Metadata = {
   },
 };
 
-/** Matches the dark indigo canvas so mobile browser chrome blends with the page. */
+/**
+ * Matches the active theme so mobile browser chrome blends with the page.
+ * Default is the dark indigo canvas; the ThemeToggle (and the pre-paint
+ * script below) keeps it in sync with the persisted "wg-theme" choice.
+ */
 export const viewport: Viewport = {
   themeColor: "#0b1122",
 };
+
+/*
+ * Runs BEFORE first paint: if the user saved "light", drop the default
+ * "dark" class off <html> so the daylight palette applies with no flash.
+ * Also syncs the mobile browser chrome color. Keeping the script inline
+ * and parser-blocking is what makes the swap invisible (no FOUC).
+ */
+const THEME_INIT = `(function(){try{if(localStorage.getItem("wg-theme")==="light"){document.documentElement.classList.remove("dark");var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content","#f2f5fa")}}catch(e){}})()`;
 
 export default function RootLayout({
   children,
@@ -50,6 +62,7 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased bg-background text-foreground`}
       >
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
         {children}
         <Toaster />
       </body>

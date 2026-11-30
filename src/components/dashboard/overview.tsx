@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "@/hooks/use-toast";
 import type { DashboardData } from "@/lib/types";
-import { CHART_UI, money, pct, shortDate } from "@/components/dashboard/shared";
+import { useTheme } from "@/hooks/use-theme";
+import { getChartUI, money, pct, shortDate } from "@/components/dashboard/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -31,6 +32,8 @@ interface Props {
 
 export default function Overview({ data }: Props) {
   const k = data.kpis;
+  const { theme } = useTheme();
+  const chart = getChartUI(theme);
   const [insights, setInsights] = useState("");
   const [loadingInsights, setLoadingInsights] = useState(false);
   const autoTriggered = useRef(false);
@@ -293,31 +296,31 @@ export default function Overview({ data }: Props) {
                 <AreaChart data={dailyData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                   <defs>
                     <linearGradient id="salesFill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={CHART_UI.sales} stopOpacity={0.3} />
-                      <stop offset="100%" stopColor={CHART_UI.sales} stopOpacity={0.02} />
+                      <stop offset="0%" stopColor={chart.sales} stopOpacity={0.3} />
+                      <stop offset="100%" stopColor={chart.sales} stopOpacity={0.02} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke={CHART_UI.grid} />
-                  <XAxis dataKey="date" tick={{ fontSize: 11, fill: CHART_UI.tick }} axisLine={{ stroke: CHART_UI.grid }} tickLine={false} />
-                  <YAxis tick={{ fontSize: 11, fill: CHART_UI.tick }} axisLine={false} tickLine={false} width={44} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} />
+                  <XAxis dataKey="date" tick={{ fontSize: 11, fill: chart.tick }} axisLine={{ stroke: chart.grid }} tickLine={false} />
+                  <YAxis tick={{ fontSize: 11, fill: chart.tick }} axisLine={false} tickLine={false} width={44} />
                   <Tooltip
-                    cursor={{ stroke: CHART_UI.targetLine, strokeDasharray: "4 4" }}
+                    cursor={{ stroke: chart.targetLine, strokeDasharray: "4 4" }}
                     formatter={(v: number) => money(v)}
-                    contentStyle={CHART_UI.tooltip}
-                    labelStyle={{ color: CHART_UI.tickStrong }}
+                    contentStyle={chart.tooltip}
+                    labelStyle={{ color: chart.tickStrong }}
                   />
                   <Legend />
                   <Area
                     type="monotone"
                     dataKey="Sales"
-                    stroke={CHART_UI.sales}
+                    stroke={chart.sales}
                     strokeWidth={2}
                     fill="url(#salesFill)"
                   />
                   <Area
                     type="monotone"
                     dataKey="Target"
-                    stroke={CHART_UI.targetLine}
+                    stroke={chart.targetLine}
                     strokeWidth={2}
                     strokeDasharray="6 4"
                     fill="transparent"
@@ -346,31 +349,31 @@ export default function Overview({ data }: Props) {
                   layout="vertical"
                   margin={{ top: 0, right: 56, left: 12, bottom: 0 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke={CHART_UI.grid} horizontal={false} />
-                  <XAxis type="number" tick={{ fontSize: 11, fill: CHART_UI.tick }} axisLine={false} tickLine={false} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} horizontal={false} />
+                  <XAxis type="number" tick={{ fontSize: 11, fill: chart.tick }} axisLine={false} tickLine={false} />
                   <YAxis
                     dataKey="name"
                     type="category"
                     width={96}
-                    tick={{ fontSize: 11, fill: CHART_UI.tickStrong }}
+                    tick={{ fontSize: 11, fill: chart.tickStrong }}
                     axisLine={false}
                     tickLine={false}
                   />
                   <Tooltip
-                    cursor={{ fill: CHART_UI.cursor }}
+                    cursor={{ fill: chart.cursor }}
                     formatter={(v: number) => money(v)}
-                    contentStyle={CHART_UI.tooltip}
-                    labelStyle={{ color: CHART_UI.tickStrong }}
+                    contentStyle={chart.tooltip}
+                    labelStyle={{ color: chart.tickStrong }}
                   />
                   <Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={18}>
                     {serviceData.map((_, i) => (
-                      <Cell key={i} fill={i === 0 ? CHART_UI.sales : CHART_UI.barRest} />
+                      <Cell key={i} fill={i === 0 ? chart.sales : chart.barRest} />
                     ))}
                     <LabelList
                       dataKey="value"
                       position="right"
                       formatter={(v: number) => money(v)}
-                      style={{ fill: CHART_UI.tick, fontSize: 11, fontFamily: "var(--font-geist-mono)" }}
+                      style={{ fill: chart.tick, fontSize: 11, fontFamily: "var(--font-geist-mono)" }}
                     />
                   </Bar>
                 </BarChart>
@@ -394,19 +397,19 @@ export default function Overview({ data }: Props) {
           <CardContent className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={sourceData} layout="vertical" margin={{ top: 0, right: 56, left: 30, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={CHART_UI.grid} />
-                <XAxis type="number" tick={{ fontSize: 11, fill: CHART_UI.tick }} axisLine={false} tickLine={false} />
-                <YAxis dataKey="name" type="category" width={110} tick={{ fontSize: 11, fill: CHART_UI.tickStrong }} axisLine={false} tickLine={false} />
-                <Tooltip cursor={{ fill: CHART_UI.cursor }} formatter={(v: number) => money(v)} contentStyle={CHART_UI.tooltip} labelStyle={{ color: CHART_UI.tickStrong }} />
+                <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} />
+                <XAxis type="number" tick={{ fontSize: 11, fill: chart.tick }} axisLine={false} tickLine={false} />
+                <YAxis dataKey="name" type="category" width={110} tick={{ fontSize: 11, fill: chart.tickStrong }} axisLine={false} tickLine={false} />
+                <Tooltip cursor={{ fill: chart.cursor }} formatter={(v: number) => money(v)} contentStyle={chart.tooltip} labelStyle={{ color: chart.tickStrong }} />
                 <Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={18}>
                   {sourceData.map((_, i) => (
-                    <Cell key={i} fill={i === 0 ? CHART_UI.sales : CHART_UI.barRest} />
+                    <Cell key={i} fill={i === 0 ? chart.sales : chart.barRest} />
                   ))}
                   <LabelList
                     dataKey="value"
                     position="right"
                     formatter={(v: number) => money(v)}
-                    style={{ fill: CHART_UI.tick, fontSize: 11, fontFamily: "var(--font-geist-mono)" }}
+                    style={{ fill: chart.tick, fontSize: 11, fontFamily: "var(--font-geist-mono)" }}
                   />
                 </Bar>
               </BarChart>
@@ -434,7 +437,7 @@ export default function Overview({ data }: Props) {
                 variant="outline"
                 onClick={generateInsights}
                 disabled={loadingInsights}
-                className="shrink-0 border-border/70 bg-transparent text-foreground/90 hover:bg-white/[0.06] hover:text-foreground"
+                className="shrink-0 border-border/70 bg-transparent text-foreground/90 hover:bg-accent/60 hover:text-foreground"
               >
                 <RefreshCw className={`mr-1 h-4 w-4 ${loadingInsights ? "animate-spin" : ""}`} />
                 Regenerate
@@ -448,7 +451,7 @@ export default function Overview({ data }: Props) {
                   <RefreshCw className="h-3.5 w-3.5 animate-spin" /> AI is analyzing your sales data…
                 </p>
                 {Array.from({ length: 5 }).map((_, i) => (
-                  <Skeleton key={i} className="h-4 w-full bg-white/[0.06]" />
+                  <Skeleton key={i} className="h-4 w-full" />
                 ))}
               </div>
             ) : insightLines.length ? (
