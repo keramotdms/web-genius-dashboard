@@ -79,10 +79,12 @@ async function main() {
   if (Object.keys(k.byService).some((p) => !/wordpress|wix|shopify|squarespace|webflow/i.test(p)))
     errs.push(`byService must hold CMS platforms only, got ${Object.keys(k.byService).join(", ")}`);
   if (k.cmsQueryRevenue > k.cmsSales + 0.05) errs.push("cms query revenue cannot exceed cmsSales");
-  if (data.funnel.queries !== 242 || data.funnel.converted !== 53)
-    errs.push(`funnel queries/converted expected 242/53 (CMS table Total row), got ${data.funnel.queries}/${data.funnel.converted}`);
-  if (keramot && (keramot.target !== 6000 || keramot.queries !== 6 || keramot.converted !== 3))
-    errs.push(`Keramot target/queries/converted wrong: ${keramot.target}/${keramot.queries}/${keramot.converted}`);
+  // queries/converted come from the SAA query sheet (December log: 14 queries
+  // / 3 sold) — the sales workbook's 242/53 cumulative counts are no longer used
+  if (data.funnel.queries !== 14 || data.funnel.converted !== 3)
+    errs.push(`funnel queries/converted expected 14/3 (SAA query sheet CMS December tab), got ${data.funnel.queries}/${data.funnel.converted}`);
+  if (keramot && (keramot.target !== 6000 || keramot.queries !== 0 || keramot.converted !== 0))
+    errs.push(`Keramot target/queries/converted wrong: ${keramot.target}/${keramot.queries}/${keramot.converted} (target 6000; no December queries logged for him)`);
   if (keramot && keramot.gap !== Math.round((6000 - keramot.cmsSales) * 10) / 10)
     errs.push(`Keramot CMS gap must be target−cms, got ${keramot.gap}`);
   if (topCms && topCms.cmsSales <= 0) errs.push(`top member should be a CMS seller, got ${topCms.name} cms=${topCms.cmsSales}`);

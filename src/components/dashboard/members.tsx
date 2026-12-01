@@ -415,7 +415,7 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
           {/* funnel stat chips — flat cards, meaning in the tonal icon */}
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             {[
-              { icon: MessageSquareQuote, chip: "bg-accent text-accent-foreground", label: "Queries handled", value: String(funnel.queries), sub: "tracked on the dashboard sheet" },
+              { icon: MessageSquareQuote, chip: "bg-accent text-accent-foreground", label: "Queries handled", value: String(funnel.queries), sub: "from the team's SAA query sheet" },
               { icon: Target, chip: "bg-emerald-400/10 text-emerald-300", label: "Queries converted", value: String(funnel.converted), sub: `${pct(funnel.convRate)} of all queries` },
               { icon: ClipboardList, chip: "bg-amber-400/10 text-amber-300", label: "Query-sourced sales", value: money(funnel.queryRevenue), sub: `${funnel.queryOrders} orders from Conversion/Query` },
               { icon: Send, chip: "bg-accent/60 text-accent-foreground", label: "Brief-sourced sales", value: money(funnel.briefRevenue), sub: `${funnel.briefOrders} orders from Brief/Invitation` },

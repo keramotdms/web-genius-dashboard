@@ -15,6 +15,7 @@ import type {
 import { classifySite } from "./site-taxonomy";
 import { filterRemovedRows } from "./cms-team";
 import { loadMemberListEdits, type MemberListEdits } from "./member-list";
+import { fetchQueryStats, type QuerySheetStats } from "./query-sheet";
 import {
   emptySplit,
   monthKeyFromLabel,
@@ -585,6 +586,9 @@ export interface ParsedWorkbook {
   guide: GuideRow[];
   instructions: InstructionSection[];
   sheetOrders: SalesOrder[];
+  /** live CMS queries/converted from the team's SAA query sheet (the sales
+   *  workbook's own counts are cumulative and never reset monthly) */
+  queryStats: QuerySheetStats;
 }
 
 async function fetchAndParse(): Promise<ParsedWorkbook> {
@@ -595,6 +599,12 @@ async function fetchAndParse(): Promise<ParsedWorkbook> {
   const quoteWs = findSheet(wb, ["qout", "quot"]);
   const guideWs = findSheet(wb, ["comparison"]);
   const instrWs = findSheet(wb, ["instruction"]);
+
+  // the month key is known from the sales tab name — start the query-sheet
+  // fetch now so it runs while the heavy workbook parse proceeds
+  const queryStatsPromise = salesMonth.key
+    ? fetchQueryStats(salesMonth.key)
+    : Promise.resolve(emptyQueryStatsFallback());
 
   const salesRows = salesWs ? rowsOf(salesWs) : [];
   const sheetOrders = parseOrders(salesRows);
@@ -630,7 +640,13 @@ async function fetchAndParse(): Promise<ParsedWorkbook> {
     guide: parseGuide(guideWs),
     instructions: parseInstructions(instrWs),
     sheetOrders,
+    queryStats: await queryStatsPromise,
   };
+}
+
+/** a blank stats object for the rare legacy layout without a month-keyed tab */
+function emptyQueryStatsFallback(): QuerySheetStats {
+  return { tabName: "", members: new Map(), teamQueries: 0, teamConverted: 0, byDate: new Map() };
 }
 
 const isQuerySrc = (s: string) => /query/i.test(s);
@@ -778,9 +794,12 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
       yellow: 0,
       gap: t.target,
       orders: 0,
-      queries: t.queries,
-      converted: t.converted,
-      convRatio: t.queries ? t.converted / t.queries : 0,
+      // queries/converted do NOT come from the sales workbook's member table
+      // (those counts are cumulative and never reset monthly) — they are
+      // filled from the SAA query sheet further down
+      queries: 0,
+      converted: 0,
+      convRatio: 0,
       hasTarget: true,
       queryOrders: 0,
       queryRevenue: 0,
@@ -835,6 +854,49 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
         crossSales: splitOf(o).cross,
       };
       perf.set(key, m);
+    }
+  }
+
+  // ── live query numbers from the SAA query sheet ──
+  // Every member's queries/converted for this month come from the query log
+  // (one row = one query, "Sold" = converted). The query sheet is the CMS
+  // team's log, so members there are CMS members even without a target row —
+  // a new member who already has queries still gets a table row.
+  const q = p.queryStats;
+  if (q.tabName) {
+    const perKey = new Map<string, { queries: number; converted: number }>();
+    for (const [qk, s] of q.members) {
+      const hit = perf.has(qk) ? qk : [...perf.keys()].find((pk) => fuzzyMatch(pk, qk));
+      if (hit) {
+        const t = perKey.get(hit) ?? { queries: 0, converted: 0 };
+        t.queries += s.queries;
+        t.converted += s.converted;
+        perKey.set(hit, t);
+      } else {
+        perf.set(qk, {
+          name: s.name,
+          target: 0,
+          achievement: 0,
+          green: 0,
+          yellow: 0,
+          gap: 0,
+          orders: 0,
+          queries: s.queries,
+          converted: s.converted,
+          convRatio: 0,
+          hasTarget: false,
+          queryOrders: 0,
+          queryRevenue: 0,
+          briefOrders: 0,
+          briefRevenue: 0,
+          ...emptySplit(),
+        });
+      }
+    }
+    for (const [hit, t] of perKey) {
+      const m = perf.get(hit)!;
+      m.queries = t.queries;
+      m.converted = t.converted;
     }
   }
 
@@ -918,10 +980,12 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
     }))
     .sort((a, b) => b.revenue - a.revenue);
 
-  // overall query → sales funnel
+  // overall query → sales funnel — query counts come straight from the query
+  // sheet's team totals when its tab was found (robust against member-name
+  // fuzzy matching); otherwise the member rows are all we have
   const funnel: FunnelStats = {
-    queries: members.reduce((s, m) => s + m.queries, 0),
-    converted: members.reduce((s, m) => s + m.converted, 0),
+    queries: q.tabName ? q.teamQueries : members.reduce((s, m) => s + m.queries, 0),
+    converted: q.tabName ? q.teamConverted : members.reduce((s, m) => s + m.converted, 0),
     convRate: 0,
     queryOrders: activeOrders.filter((o) => isQuerySrc(o.source)).length,
     queryRevenue: Math.round(activeOrders.filter((o) => isQuerySrc(o.source)).reduce((s, o) => s + o.amount, 0) * 10) / 10,
