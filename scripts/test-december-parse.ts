@@ -19,6 +19,12 @@ async function main() {
   console.log(
     `green=$${k.greenSales} repeat=$${k.repeatOrders} delivered=${k.deliveredOrders} wip=${k.wipOrders}`
   );
+  // CMS-only slices — the Overview counts CMS orders only
+  console.log(
+    `CMS-only: orders=${k.cmsOrders} delivered=${k.cmsDelivered} wip=${k.cmsWip} green=$${k.cmsGreen} yellow=$${k.cmsYellow} query=$${k.cmsQueryRevenue}(${k.cmsQueryOrders}) brief=$${k.cmsBriefRevenue}(${k.cmsBriefOrders})`
+  );
+  console.log("byService (CMS):", JSON.stringify(k.byService));
+  console.log("bySource (CMS):", JSON.stringify(k.bySource));
 
   // member targets: 25 members from the Total table, queries from the CMS table
   const withTarget = data.members.filter((m) => m.hasTarget);
@@ -42,13 +48,15 @@ async function main() {
   const topCms = data.members[0];
   console.log(`top member (CMS ranking): ${topCms?.name} cms=$${topCms?.cmsSales}`);
 
-  // assertions — the month target is a CMS target. Exact totals drift as the
-  // manager adds rows, so assert the invariants instead of fixed sums.
+  // assertions — the month target is the CMS target (the CMS table's Total
+  // row). Exact totals drift as the manager adds rows, so assert the
+  // invariants (plus the current CMS-target sum) instead of fixed sums.
   const errs: string[] = [];
   if (data.monthLabel !== "December 2026") errs.push(`monthLabel expected "December 2026", got "${data.monthLabel}"`);
   if (data.monthKey !== "2026-12") errs.push(`monthKey expected 2026-12, got ${data.monthKey}`);
   if (k.totalOrders <= 0) errs.push(`orders expected > 0, got ${k.totalOrders}`);
-  // headline comparison runs on CMS sales
+  // headline comparison runs on CMS sales against the CMS target
+  if (k.monthTarget !== 56500) errs.push(`monthTarget expected the CMS table Total row 56500, got ${k.monthTarget}`);
   if (k.achievement !== k.cmsSales) errs.push(`achievement (${k.achievement}) must equal cmsSales (${k.cmsSales})`);
   if (k.totalSales !== Math.round((k.cmsSales + k.otherSales) * 10) / 10)
     errs.push(`totalSales (${k.totalSales}) must equal cms+other (${k.cmsSales + k.otherSales})`);
@@ -57,8 +65,22 @@ async function main() {
   const expectedPct = k.monthTarget ? Math.round((k.cmsSales / k.monthTarget) * 1000) / 10 : 0;
   if (k.achievementPct !== expectedPct) errs.push(`pct expected ${expectedPct}, got ${k.achievementPct}`);
   if (Math.round(cmsSum * 10) / 10 !== k.cmsSales) errs.push(`daily cms sum (${cmsSum}) must equal cmsSales (${k.cmsSales})`);
-  if (withTarget.length !== 25) errs.push(`targets expected 25, got ${withTarget.length}`);
+  if (withTarget.length !== 25) errs.push(`targets expected 25 (CMS table minus none), got ${withTarget.length}`);
   if (months.has("2026-11")) errs.push("daily series still contains stale November dates");
+  // CMS-only slice invariants — the Overview's cards
+  if (k.cmsOrders <= 0 || k.cmsOrders > k.totalOrders) errs.push(`cmsOrders (${k.cmsOrders}) must be 1..${k.totalOrders}`);
+  if (k.cmsDelivered + k.cmsWip > k.cmsOrders) errs.push("cms delivered+wip cannot exceed cmsOrders");
+  if (Math.round((k.cmsGreen + k.cmsYellow) * 10) / 10 > Math.round((k.cmsSales + 0.05) * 10) / 10)
+    errs.push(`cms green+yellow (${k.cmsGreen + k.cmsYellow}) cannot exceed cmsSales (${k.cmsSales})`);
+  const svcSum = Math.round(Object.values(k.byService).reduce((s, v) => s + v, 0) * 10) / 10;
+  if (svcSum !== k.cmsSales) errs.push(`byService sum (${svcSum}) must equal cmsSales (${k.cmsSales})`);
+  const srcSum = Math.round(Object.values(k.bySource).reduce((s, v) => s + v, 0) * 10) / 10;
+  if (srcSum !== k.cmsSales) errs.push(`bySource sum (${srcSum}) must equal cmsSales (${k.cmsSales})`);
+  if (Object.keys(k.byService).some((p) => !/wordpress|wix|shopify|squarespace|webflow/i.test(p)))
+    errs.push(`byService must hold CMS platforms only, got ${Object.keys(k.byService).join(", ")}`);
+  if (k.cmsQueryRevenue > k.cmsSales + 0.05) errs.push("cms query revenue cannot exceed cmsSales");
+  if (data.funnel.queries !== 242 || data.funnel.converted !== 53)
+    errs.push(`funnel queries/converted expected 242/53 (CMS table Total row), got ${data.funnel.queries}/${data.funnel.converted}`);
   if (keramot && (keramot.target !== 6000 || keramot.queries !== 6 || keramot.converted !== 3))
     errs.push(`Keramot target/queries/converted wrong: ${keramot.target}/${keramot.queries}/${keramot.converted}`);
   if (keramot && keramot.gap !== Math.round((6000 - keramot.cmsSales) * 10) / 10)

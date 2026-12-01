@@ -52,7 +52,6 @@ type SortKey =
   | "target"
   | "cmsSales"
   | "otherSales"
-  | "crossSales"
   | "green"
   | "yellow"
   | "orders"
@@ -294,7 +293,6 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
     { key: "achievement", label: "Total Sales" },
     { key: "cmsSales", label: "CMS Sales" },
     { key: "otherSales", label: "Others" },
-    { key: "crossSales", label: "Cross-sell" },
     { key: "green", label: "Green" },
     { key: "yellow", label: "Yellow" },
     { key: null, label: "Progress" },
@@ -532,7 +530,7 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
               <CardDescription>
                 {teamFilter === "cms" ? `CMS Sales Team · ` : ""}
                 showing {sorted.length} of {data.members.length} members &middot; click a column header to sort &middot;
-                total = CMS platforms + other service lines &middot; cross-sell counts the orders sourced "Cross_Sell"
+                total = CMS platforms + other service lines &middot; Others includes cross-sell orders (sourced "Cross_Sell")
               </CardDescription>
             </div>
             {isAdmin && (
@@ -635,13 +633,13 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
           )}
         </CardHeader>
         <CardContent>
-          {/* ── service-line totals (whole team, this month) ── */}
-          <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+          {/* ── service-line totals (whole team, this month) — Others covers
+              every non-CMS line in one column, cross-sell included ── */}
+          <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3">
             {[
               { icon: TrendingUp, chip: "bg-emerald-400/10 text-emerald-300", label: "Total sales (all lines)", value: money(data.kpis.totalSales), sub: `${data.kpis.totalOrders} orders` },
               { icon: Layers, chip: "bg-sky-400/10 text-sky-300", label: "CMS platforms", value: money(data.kpis.cmsSales), sub: "WordPress · Wix · Shopify · Squarespace · Webflow" },
-              { icon: Layers, chip: "bg-violet-400/10 text-violet-300", label: "Other service lines", value: money(data.kpis.otherSales), sub: "custom development & anything non-CMS" },
-              { icon: Send, chip: "bg-fuchsia-400/10 text-fuchsia-300", label: "Cross-sell", value: money(data.kpis.crossSales), sub: "orders sourced \"Cross_Sell\"" },
+              { icon: Layers, chip: "bg-violet-400/10 text-violet-300", label: "Others (incl. cross-sell)", value: money(data.kpis.otherSales), sub: `non-CMS lines · cross-sell ${money(data.kpis.crossSales)} sourced "Cross_Sell"` },
             ].map((c) => (
               <div key={c.label} className="rounded-lg border bg-card p-3">
                 <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
@@ -707,7 +705,6 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
                       <TableCell className="font-semibold tabular-nums text-emerald-400">{money(m.achievement)}</TableCell>
                       <TableCell className="tabular-nums text-sky-300">{m.cmsSales ? money(m.cmsSales) : "—"}</TableCell>
                       <TableCell className="tabular-nums text-violet-300">{m.otherSales ? money(m.otherSales) : "—"}</TableCell>
-                      <TableCell className="tabular-nums text-fuchsia-300">{m.crossSales ? money(m.crossSales) : "—"}</TableCell>
                       <TableCell className="tabular-nums text-lime-400">{money(m.green)}</TableCell>
                       <TableCell className="tabular-nums text-amber-400">{money(m.yellow)}</TableCell>
                       <TableCell className="min-w-[140px]">
@@ -834,12 +831,11 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
           {histLoading && <p className="text-sm text-muted-foreground">Loading {selMonth}…</p>}
           {!histLoading && monthDetail && (
             <>
-              <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
                 {[
                   { label: "Total sales", value: money(monthDetail.totalSales), cls: "text-emerald-400" },
                   { label: "CMS platforms", value: money(monthDetail.cmsSales), cls: "text-sky-300" },
-                  { label: "Other lines", value: money(monthDetail.otherSales), cls: "text-violet-300" },
-                  { label: "Cross-sell", value: money(monthDetail.crossSales), cls: "text-fuchsia-300" },
+                  { label: "Others (incl. cross-sell)", value: money(monthDetail.otherSales), cls: "text-violet-300" },
                   { label: "Orders", value: String(monthDetail.ordersCount), cls: "text-foreground" },
                 ].map((c) => (
                   <div key={c.label} className="rounded-lg border bg-card p-3">
@@ -857,7 +853,6 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
                       <TableHead>Total Sales</TableHead>
                       <TableHead>CMS Sales</TableHead>
                       <TableHead>Others</TableHead>
-                      <TableHead>Cross-sell</TableHead>
                       <TableHead>Gap (CMS)</TableHead>
                       <TableHead>Orders</TableHead>
                     </TableRow>
@@ -876,7 +871,6 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
                           </TableCell>
                           <TableCell className="tabular-nums text-sky-300">{m.cmsSales ? money(m.cmsSales) : "—"}</TableCell>
                           <TableCell className="tabular-nums text-violet-300">{m.otherSales ? money(m.otherSales) : "—"}</TableCell>
-                          <TableCell className="tabular-nums text-fuchsia-300">{m.crossSales ? money(m.crossSales) : "—"}</TableCell>
                           <TableCell>
                             {m.hasTarget ? (
                               <span className={over ? "font-medium text-emerald-400" : "text-rose-400"}>

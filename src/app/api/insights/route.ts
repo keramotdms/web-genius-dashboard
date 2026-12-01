@@ -32,17 +32,17 @@ export async function POST() {
 
 DATA:
 Month: ${k.monthLabel}
-Month target (this is a CMS target): ${usd(k.monthTarget)}
+Month target (this is the CMS target — the team's per-member CMS targets): ${usd(k.monthTarget)}
 CMS achievement: ${usd(k.achievement)} (${k.achievementPct}% of target)
 Away from target: ${usd(k.awayFromTarget)}
 All service lines combined: ${usd(k.totalSales)} (CMS + everything else)
 CMS vs others split: CMS ${usd(k.cmsSales)}, other service lines ${usd(k.otherSales)}, cross-sell ${usd(k.crossSales)}
-Green (fresh) sales: ${usd(k.greenSales)}; Yellow (repeat) sales: ${usd(k.repeatOrders)}
+Green (fresh) CMS sales: ${usd(k.cmsGreen)}; Yellow (repeat) CMS sales: ${usd(k.cmsYellow)}
 Daily average CMS sales: ${usd(k.dailyAvgCms)} vs fixed daily target ${usd(k.fixedDailyTarget)} (all-lines daily average ${usd(k.dailyAvgSales)})
-Orders: ${k.totalOrders} total, ${k.deliveredOrders} delivered, ${k.wipOrders} WIP
-Query funnel: ${data.funnel.queries} queries handled, ${data.funnel.converted} converted (${Math.round(data.funnel.convRate * 100)}% conversion rate), ${usd(data.funnel.queryRevenue)} sales came from Conversion/Query rows and ${usd(data.funnel.briefRevenue)} from Brief/Invitation rows
-Platform split: ${serviceSplit}
-Source split: ${sourceSplit}
+CMS orders: ${k.cmsOrders} total, ${k.cmsDelivered} delivered, ${k.cmsWip} WIP (all lines ${k.totalOrders})
+Query funnel: ${data.funnel.queries} queries handled, ${data.funnel.converted} converted (${Math.round(data.funnel.convRate * 100)}% conversion rate), ${usd(k.cmsQueryRevenue)} CMS sales came from Conversion/Query rows and ${usd(k.cmsBriefRevenue)} from Brief/Invitation rows
+Platform split (CMS): ${serviceSplit}
+Source split (CMS): ${sourceSplit}
 Top members (by CMS sales): ${topMembers.map((m) => `${m.name} CMS ${usd(m.cmsSales)} (all lines ${usd(m.achievement)}, ${m.orders} orders, ${m.queries} queries, ${m.converted} converted)`).join("; ") || "none yet"}
 Days into month covered by data: ${data.daily.length}`;
 
@@ -110,8 +110,8 @@ function ruleBasedInsights(data: DashboardData): string {
   const lines = [
     `- Pace check: ${usd(k.achievement)} CMS achieved (${pct}% of the ${usd(k.monthTarget)} CMS target) with ${data.daily.length} days of data — you are ${pace} the linear pace${behind ? `, and ${usd(k.awayFromTarget)} still to go.` : ". Keep the rhythm."} All service lines together: ${usd(k.totalSales)}.`,
     `- Daily discipline: averaging ${usd(k.dailyAvgCms)}/day in CMS sales vs the fixed ${usd(k.fixedDailyTarget)}/day target — ${k.dailyAvgCms >= k.fixedDailyTarget ? "target met, protect this streak" : `need ${usd(k.fixedDailyTarget - k.dailyAvgCms)} more per day to stay on track`}.`,
-    `- Query engine: ${data.funnel.queries} queries handled, ${data.funnel.converted} converted (${conv}%), bringing ${usd(data.funnel.queryRevenue)} from Conversion/Query rows — ${conv >= 20 ? "conversion is healthy, push query volume" : "conversion needs attention: follow up stalled briefs"}.`,
-    `- Brief channel: ${usd(data.funnel.briefRevenue)} came from Brief/Invitation rows — ${data.funnel.briefRevenue > 0 ? "worth nurturing, it converts warm clients" : "untapped so far this month"}.`,
+    `- Query engine: ${data.funnel.queries} queries handled, ${data.funnel.converted} converted (${conv}%), bringing ${usd(k.cmsQueryRevenue)} from Conversion/Query CMS rows — ${conv >= 20 ? "conversion is healthy, push query volume" : "conversion needs attention: follow up stalled briefs"}.`,
+    `- Brief channel: ${usd(k.cmsBriefRevenue)} came from Brief/Invitation CMS rows — ${k.cmsBriefRevenue > 0 ? "worth nurturing, it converts warm clients" : "untapped so far this month"}.`,
     top
       ? `- Top CMS seller: ${top.name} leads with ${usd(top.cmsSales)} in CMS (all lines ${usd(top.achievement)}, ${top.orders} orders, ${top.queries} queries) — share their follow-up playbook with the team.`
       : `- No member sales recorded yet — kick off outreach today.`,

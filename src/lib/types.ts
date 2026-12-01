@@ -169,6 +169,9 @@ export interface InstructionSection {
 
 export interface Kpis {
   monthLabel: string;
+  /** the MONTH TARGET = the CMS target — the CMS table's Total-row CMS Target
+   *  (the sum of the team's per-member CMS targets); NOT the sheet's legacy
+   *  all-lines "MONTH TARGET" cell */
   monthTarget: number;
   /** CMS achievement — the month target is a CMS target, so the headline
    *  comparison (target vs achievement vs gap) runs on CMS sales only.
@@ -188,6 +191,8 @@ export interface Kpis {
   totalOrders: number;
   deliveredOrders: number;
   wipOrders: number;
+  /** revenue by CMS platform and by source — built from CMS orders only,
+   *  the Overview is a CMS dashboard */
   byService: Record<string, number>;
   bySource: Record<string, number>;
   byStatus: Record<string, number>;
@@ -196,6 +201,18 @@ export interface Kpis {
   cmsSales: number;
   otherSales: number;
   crossSales: number;
+  /** CMS-only slices — the Overview's cards count CMS orders only */
+  cmsOrders: number;
+  cmsDelivered: number;
+  cmsWip: number;
+  /** fresh-client (green) and repeat (yellow) sales on CMS orders only */
+  cmsGreen: number;
+  cmsYellow: number;
+  /** query/brief-sourced sales on CMS orders only */
+  cmsQueryOrders: number;
+  cmsQueryRevenue: number;
+  cmsBriefOrders: number;
+  cmsBriefRevenue: number;
 }
 
 export interface DashboardData {

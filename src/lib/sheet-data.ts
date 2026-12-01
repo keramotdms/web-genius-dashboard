@@ -213,7 +213,12 @@ function parseDaily(rows: Row[]): DailyPoint[] {
 
 function parseDashboardExtras(rows: Row[]): {
   monthLabel: string;
+  /** the sheet's top-block "MONTH TARGET" cell — a legacy all-lines figure
+   *  that the manager no longer maintains; kept only as a fallback */
   monthTarget: number;
+  /** the REAL month target: the CMS table's Total-row CMS Target — the sum
+   *  of the team's per-member CMS targets ("monthly target = CMS target") */
+  cmsMonthTarget: number;
   fixedDailyTarget: number;
   targets: Map<string, { target: number; queries: number; converted: number }>;
 } {
@@ -239,28 +244,36 @@ function parseDashboardExtras(rows: Row[]): {
   }
 
   // individual performance tables: the sheet's layout splits the old single
-  // table in two — a Total table (Total Target / Achievement / Green / Yellow)
-  // and a CMS table (CMS Target / Achievement / Gap / Total Queries / Total
-  // Converted / Conversion Ratio). Locate both by their header labels and
-  // merge: targets from the Total table, queries/converted from whichever
-  // row carries them (the CMS table in the new layout, the Total table in
-  // the old single-table layout).
+  // table in two — a CMS table (CMS Target / Achievement / Green / Yellow /
+  // Gap / Total Queries / Total Converted / Conversion Ratio) and a Total
+  // table (Total Target / Achievement / Green / Yellow). Locate both by their
+  // header labels and merge: the CMS Target column wins (the member target is
+  // a CMS target), the Total table fills members it alone knows, and
+  // queries/converted come from whichever row carries them (the CMS table in
+  // the new layout, the Total table in the old single-table layout).
   const totalTable = readMemberTable(rows, findMemberTable(rows, /total target/));
   const cmsTable = readMemberTable(rows, findMemberTable(rows, /cms target/));
-  for (const [key, t] of totalTable) {
-    const cms = cmsTable.get(key);
+  for (const [key, t] of totalTable.rows) {
+    const cms = cmsTable.rows.get(key);
     targets.set(key, {
-      target: t.target,
+      target: cms?.target || t.target,
       queries: t.queries || cms?.queries || 0,
       converted: t.converted || cms?.converted || 0,
     });
   }
-  // resilience: a sheet where only the CMS table exists still yields targets
-  if (!totalTable.size) {
-    for (const [key, t] of cmsTable) targets.set(key, t);
+  // members only the CMS table knows (resilience: a sheet with just one table
+  // still yields targets)
+  for (const [key, t] of cmsTable.rows) {
+    if (!targets.has(key)) targets.set(key, t);
   }
 
-  return { monthLabel, monthTarget, fixedDailyTarget, targets };
+  // the month target = the CMS target: prefer the CMS table's own "Total"
+  // row (the sheet's authoritative sum), fall back to summing the per-member
+  // CMS targets, and only then to the legacy top-block MONTH TARGET cell.
+  const cmsSum = [...cmsTable.rows.values()].reduce((s, t) => s + t.target, 0);
+  const cmsMonthTarget = cmsTable.total?.target || cmsSum;
+
+  return { monthLabel, monthTarget, cmsMonthTarget, fixedDailyTarget, targets };
 }
 
 /** Column positions of one member-performance table, found by header labels. */
@@ -294,25 +307,40 @@ function findMemberTable(rows: Row[], targetLabel: RegExp): MemberTableCols | nu
   return null;
 }
 
-/** Read one member table's rows into a nameKey → numbers map (stops at "Total"). */
+/**
+ * Read one member table's rows into a nameKey → numbers map, plus its
+ * "Total" row (the sheet's own column sums — the CMS table's Total-row
+ * CMS Target is the team's real month target). Stops at "Total".
+ */
 function readMemberTable(
   rows: Row[],
   table: MemberTableCols | null
-): Map<string, { target: number; queries: number; converted: number }> {
+): {
+  rows: Map<string, { target: number; queries: number; converted: number }>;
+  total: { target: number; queries: number; converted: number } | null;
+} {
   const out = new Map<string, { target: number; queries: number; converted: number }>();
-  if (!table) return out;
+  if (!table) return { rows: out, total: null };
+  let total: { target: number; queries: number; converted: number } | null = null;
   for (let r = table.headerR + 1; r < rows.length; r++) {
     const row = rows[r] ?? [];
     const name = str(row[table.nameC]);
     if (!name) continue;
-    if (name.toLowerCase().startsWith("total")) break;
+    if (name.toLowerCase().startsWith("total")) {
+      total = {
+        target: num(row[table.targetC]),
+        queries: table.queryC >= 0 ? num(row[table.queryC]) : 0,
+        converted: table.convC >= 0 ? num(row[table.convC]) : 0,
+      };
+      break;
+    }
     out.set(normName(name), {
       target: num(row[table.targetC]),
       queries: table.queryC >= 0 ? num(row[table.queryC]) : 0,
       converted: table.convC >= 0 ? num(row[table.convC]) : 0,
     });
   }
-  return out;
+  return { rows: out, total };
 }
 
 function parseQuotes(ws: XLSX.WorkSheet | null): Quote[] {
@@ -547,6 +575,9 @@ export interface ParsedWorkbook {
   monthTarget: number;
   fixedDailyTarget: number;
   memberTargets: Map<string, { target: number; queries: number; converted: number }>;
+  /** the month target = the CMS table's Total-row CMS Target (0 when the
+   *  sheet has no CMS table — the legacy MONTH TARGET cell is the fallback) */
+  cmsMonthTarget: number;
   /** per-date target lifted from the sales sheet's daily aggregate block */
   dailyTargets: Map<string, number>;
   quotes: Quote[];
@@ -569,7 +600,7 @@ async function fetchAndParse(): Promise<ParsedWorkbook> {
   const sheetOrders = parseOrders(salesRows);
   const extras = dashWs
     ? parseDashboardExtras(rowsOf(dashWs))
-    : { monthLabel: "", monthTarget: 0, fixedDailyTarget: 0, targets: new Map<string, { target: number; queries: number; converted: number }>() };
+    : { monthLabel: "", monthTarget: 0, cmsMonthTarget: 0, fixedDailyTarget: 0, targets: new Map<string, { target: number; queries: number; converted: number }>() };
   const dailyPoints = parseDaily(salesRows);
   // the sheet's daily-target block belongs to the month its tab represents.
   // When the block still carries an older month's dates (a copied-over block
@@ -590,6 +621,7 @@ async function fetchAndParse(): Promise<ParsedWorkbook> {
       wb.SheetNames[0]?.replace(/\s*(Sales Dashboard|Dashboard)\s*/i, "").trim() ||
       "This Month",
     monthTarget: extras.monthTarget,
+    cmsMonthTarget: extras.cmsMonthTarget,
     fixedDailyTarget: extras.fixedDailyTarget || (dailyPoints.length ? dailyPoints[dailyPoints.length - 1].target : 0),
     memberTargets: extras.targets,
     dailyTargets,
@@ -622,25 +654,52 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
   let green = 0;
   let yellow = 0;
   // service-line split across the whole team. The month target is a CMS
-  // target, so "achievement" everywhere means CMS sales; everything sold
-  // beyond the CMS platforms is still tracked, as totalSales/others.
+  // target ("monthly target = CMS target"), so "achievement" everywhere means
+  // CMS sales; everything sold beyond the CMS platforms is still tracked, as
+  // totalSales/others.
   let allLines = 0;
   let cmsTotal = 0;
   let otherTotal = 0;
   let crossTotal = 0;
+  // CMS-only slices for the Overview — the Overview is a CMS dashboard, so
+  // its order/green/yellow/funnel cards count CMS orders only.
+  let cmsOrders = 0;
+  let cmsDelivered = 0;
+  let cmsWip = 0;
+  let cmsGreen = 0;
+  let cmsYellow = 0;
+  let cmsQueryOrders = 0;
+  let cmsQueryRevenue = 0;
+  let cmsBriefOrders = 0;
+  let cmsBriefRevenue = 0;
   for (const o of activeOrders) {
     allLines += o.amount;
     const sp = splitOf(o);
     cmsTotal += sp.cms;
     otherTotal += sp.other;
     crossTotal += sp.cross;
-    const svc = o.service.toLowerCase().startsWith("word") ? "WordPress" : o.service;
-    byService[svc] = (byService[svc] ?? 0) + o.amount;
-    bySource[o.source] = (bySource[o.source] ?? 0) + o.amount;
-    byStatus[o.status] = (byStatus[o.status] ?? 0) + 1;
     const f = o.fresh.toLowerCase();
     if (f === "green") green += o.amount;
     else if (f === "yellow") yellow += o.amount;
+    if (sp.cms > 0) {
+      cmsOrders += 1;
+      const st = o.status.toLowerCase();
+      if (st === "delivered") cmsDelivered += 1;
+      else if (st === "wip") cmsWip += 1;
+      if (f === "green") cmsGreen += o.amount;
+      else if (f === "yellow") cmsYellow += o.amount;
+      if (isQuerySrc(o.source)) {
+        cmsQueryOrders += 1;
+        cmsQueryRevenue += o.amount;
+      } else if (isBriefSrc(o.source)) {
+        cmsBriefOrders += 1;
+        cmsBriefRevenue += o.amount;
+      }
+      const svc = o.service.toLowerCase().startsWith("word") ? "WordPress" : o.service;
+      byService[svc] = (byService[svc] ?? 0) + o.amount;
+      bySource[o.source] = (bySource[o.source] ?? 0) + o.amount;
+    }
+    byStatus[o.status] = (byStatus[o.status] ?? 0) + 1;
   }
 
   // daily series: sales recomputed from the active orders (all lines + the
@@ -665,7 +724,11 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
 
   const dailyAvg = daily.length ? daily.reduce((s, x) => s + x.sales, 0) / daily.length : 0;
   const dailyAvgCms = daily.length ? daily.reduce((s, x) => s + x.cms, 0) / daily.length : 0;
-  const monthTarget = p.monthTarget || 0;
+  // the month target is the CMS target — the CMS table's Total-row CMS Target
+  // (the sum of the team's per-member CMS targets); the sheet's legacy
+  // top-block MONTH TARGET cell is only a fallback for sheets without a CMS
+  // table.
+  const monthTarget = p.cmsMonthTarget || p.monthTarget || 0;
   // the month target is a CMS target — the headline tracks CMS achievement
   const achievementPct = monthTarget ? Math.round((cmsTotal / monthTarget) * 1000) / 10 : 0;
 
@@ -690,6 +753,16 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
     cmsSales: round1(cmsTotal),
     otherSales: round1(otherTotal),
     crossSales: round1(crossTotal),
+    // CMS-only slices — the Overview's cards count CMS orders only
+    cmsOrders,
+    cmsDelivered,
+    cmsWip,
+    cmsGreen: round1(cmsGreen),
+    cmsYellow: round1(cmsYellow),
+    cmsQueryOrders,
+    cmsQueryRevenue: round1(cmsQueryRevenue),
+    cmsBriefOrders,
+    cmsBriefRevenue: round1(cmsBriefRevenue),
   };
 
   // member performance: targets from dashboard table joined with orders by name

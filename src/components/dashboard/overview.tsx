@@ -19,7 +19,6 @@ import {
   ComposedChart,
   LabelList,
   Legend,
-  Line,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -67,10 +66,11 @@ export default function Overview({ data }: Props) {
   const dailyData = data.daily.map((d) => ({
     date: shortDate(d.date),
     CMS: d.cms,
-    "All services": d.sales,
     Target: d.target,
   }));
 
+  // the Overview is a CMS dashboard — both charts are built from CMS orders
+  // only (kpis.byService/bySource are CMS-order aggregates)
   const serviceData = Object.entries(k.byService)
     .sort((a, b) => b[1] - a[1])
     .map(([name, value]) => ({ name, value: Math.round(value * 10) / 10 }));
@@ -174,26 +174,27 @@ export default function Overview({ data }: Props) {
       </section>
 
       {/* ── Supporting ledger strip — quiet stats on hairlines, no tiles ──
-         One row covers orders, fresh/repeat sales, the query funnel and the
-         two revenue channels — nothing repeated from the anchor above. */}
+         One row covers CMS orders, fresh/repeat CMS sales, the query funnel
+         and the two CMS revenue channels — nothing repeated from the anchor
+         above. Every figure is CMS-only: the Overview is a CMS dashboard. */}
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-3">
         {[
           {
-            label: "Orders this month",
-            value: String(k.totalOrders),
-            sub: `${k.deliveredOrders} delivered · ${k.wipOrders} in progress`,
+            label: "CMS orders this month",
+            value: String(k.cmsOrders),
+            sub: `${k.cmsDelivered} delivered · ${k.cmsWip} in progress`,
             dot: "bg-chart-3",
           },
           {
             label: "Green (fresh) sales",
-            value: money(k.greenSales),
-            sub: "brand-new clients",
+            value: money(k.cmsGreen),
+            sub: "brand-new clients · CMS orders",
             dot: "bg-emerald-400",
           },
           {
             label: "Repeat orders",
-            value: money(k.repeatOrders),
-            sub: "yellow sales",
+            value: money(k.cmsYellow),
+            sub: "yellow sales · CMS orders",
             dot: "bg-amber-400",
           },
           {
@@ -204,14 +205,14 @@ export default function Overview({ data }: Props) {
           },
           {
             label: "Query-sourced sales",
-            value: money(data.funnel.queryRevenue),
-            sub: `${data.funnel.queryOrders} orders via Conversion/Query`,
+            value: money(k.cmsQueryRevenue),
+            sub: `${k.cmsQueryOrders} CMS orders via Conversion/Query`,
             dot: "bg-sky-400",
           },
           {
             label: "Brief-sourced sales",
-            value: money(data.funnel.briefRevenue),
-            sub: `${data.funnel.briefOrders} orders via Brief/Invitation`,
+            value: money(k.cmsBriefRevenue),
+            sub: `${k.cmsBriefOrders} CMS orders via Brief/Invitation`,
             dot: "bg-sky-400",
           },
         ].map((c) => (
@@ -290,9 +291,7 @@ export default function Overview({ data }: Props) {
         <Card className="lg:col-span-2">
           <CardHeader>
             <CardTitle className="text-base">Daily CMS Sales vs Target</CardTitle>
-            <CardDescription>
-              CMS sales against the (CMS) daily target — every other service line rides along as "All services"
-            </CardDescription>
+            <CardDescription>CMS-platform sales against the sheet's daily target</CardDescription>
           </CardHeader>
           <CardContent className="h-72">
             {dailyData.length ? (
@@ -321,14 +320,6 @@ export default function Overview({ data }: Props) {
                     strokeWidth={2}
                     fill="url(#salesFill)"
                   />
-                  <Line
-                    type="monotone"
-                    dataKey="All services"
-                    stroke={chart.barRest}
-                    strokeWidth={1.5}
-                    dot={false}
-                    strokeOpacity={0.8}
-                  />
                   <Area
                     type="monotone"
                     dataKey="Target"
@@ -351,7 +342,7 @@ export default function Overview({ data }: Props) {
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Revenue by Platform</CardTitle>
-            <CardDescription>Ranked by revenue — the leader carries the accent</CardDescription>
+            <CardDescription>CMS platforms only — ranked by revenue, the leader carries the accent</CardDescription>
           </CardHeader>
           <CardContent className="h-72">
             {serviceData.length ? (
@@ -404,7 +395,7 @@ export default function Overview({ data }: Props) {
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Revenue by Order Source</CardTitle>
-            <CardDescription>Which channels bring sales</CardDescription>
+            <CardDescription>Which channels bring CMS sales</CardDescription>
           </CardHeader>
           <CardContent className="h-64">
             <ResponsiveContainer width="100%" height="100%">
