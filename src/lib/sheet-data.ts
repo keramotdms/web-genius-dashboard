@@ -125,6 +125,42 @@ function findSheet(wb: XLSX.WorkBook, keywords: string[], exclude: string[] = []
   return null;
 }
 
+/**
+ * The sales tab. The sheet gets a fresh tab every month ("November 2026 Sales
+ * Data", "December 2026 Sales Data", …) — always read the NEWEST one: that is
+ * the month the dashboard should show, and finished months are already frozen
+ * in the monthly-history snapshots. Falls back to the legacy single-tab search
+ * (first "sales data" / "sales" match) when no month tab exists.
+ */
+function pickSalesSheet(wb: XLSX.WorkBook): { ws: XLSX.WorkSheet | null; tabName: string } {
+  const candidates = wb.SheetNames.filter((n) => /sales\s*data/i.test(n));
+  if (candidates.length) {
+    let best = candidates[0];
+    let bestKey = monthKeyFromLabel(best);
+    for (const name of candidates.slice(1)) {
+      const key = monthKeyFromLabel(name);
+      if (key && (!bestKey || key > bestKey)) {
+        best = name;
+        bestKey = key;
+      }
+    }
+    return { ws: wb.Sheets[best] ?? null, tabName: best };
+  }
+  // legacy layout: a single sales tab — same search order as before
+  for (const kw of ["sales data", "sales"]) {
+    const hit = wb.SheetNames.find((n) => n.toLowerCase().includes(kw.toLowerCase()));
+    if (hit) return { ws: wb.Sheets[hit] ?? null, tabName: hit };
+  }
+  return { ws: null, tabName: "" };
+}
+
+/** "December 2026 Sales Data" → { key: "2026-12", label: "December 2026" }. */
+function salesTabMonth(tabName: string): { key: string; label: string } {
+  const key = monthKeyFromLabel(tabName);
+  if (!key) return { key: "", label: "" };
+  return { key, label: tabName.replace(/\s*sales\s*data\s*/i, "").replace(/\s+/g, " ").trim() };
+}
+
 function detectPlatform(s: string): string {
   const t = s.toLowerCase();
   if (t.includes("wix")) return "Wix";
@@ -200,46 +236,81 @@ function parseDashboardExtras(rows: Row[]): {
     }
   }
 
-  // individual performance table: locate header cells by label
-  let headerR = -1;
-  let nameC = -1;
-  let targetC = -1;
-  let queryC = -1;
-  let convC = -1;
-  for (let r = 0; r < rows.length && headerR < 0; r++) {
-    const row = rows[r] ?? [];
-    for (let c = 0; c < row.length; c++) {
-      if (str(row[c]).toLowerCase() === "name") {
-        for (let c2 = c + 1; c2 < row.length; c2++) {
-          const t = str(row[c2]).toLowerCase();
-          if (t.includes("total target")) targetC = c2;
-          if (t.includes("total queries")) queryC = c2;
-          if (t.includes("total converted")) convC = c2;
-        }
-        if (targetC >= 0) {
-          nameC = c;
-          headerR = r;
-          break;
-        }
-      }
-    }
+  // individual performance tables: the sheet's layout splits the old single
+  // table in two — a Total table (Total Target / Achievement / Green / Yellow)
+  // and a CMS table (CMS Target / Achievement / Gap / Total Queries / Total
+  // Converted / Conversion Ratio). Locate both by their header labels and
+  // merge: targets from the Total table, queries/converted from whichever
+  // row carries them (the CMS table in the new layout, the Total table in
+  // the old single-table layout).
+  const totalTable = readMemberTable(rows, findMemberTable(rows, /total target/));
+  const cmsTable = readMemberTable(rows, findMemberTable(rows, /cms target/));
+  for (const [key, t] of totalTable) {
+    const cms = cmsTable.get(key);
+    targets.set(key, {
+      target: t.target,
+      queries: t.queries || cms?.queries || 0,
+      converted: t.converted || cms?.converted || 0,
+    });
   }
-
-  if (headerR >= 0) {
-    for (let r = headerR + 1; r < rows.length; r++) {
-      const row = rows[r] ?? [];
-      const name = str(row[nameC]);
-      if (!name) continue;
-      if (name.toLowerCase().startsWith("total")) break;
-      targets.set(normName(name), {
-        target: num(row[targetC]),
-        queries: queryC >= 0 ? num(row[queryC]) : 0,
-        converted: convC >= 0 ? num(row[convC]) : 0,
-      });
-    }
+  // resilience: a sheet where only the CMS table exists still yields targets
+  if (!totalTable.size) {
+    for (const [key, t] of cmsTable) targets.set(key, t);
   }
 
   return { monthLabel, monthTarget, fixedDailyTarget, targets };
+}
+
+/** Column positions of one member-performance table, found by header labels. */
+interface MemberTableCols {
+  headerR: number;
+  nameC: number;
+  targetC: number;
+  queryC: number;
+  convC: number;
+}
+
+/** Locate a member table: a "Name" cell whose row also holds the wanted target label. */
+function findMemberTable(rows: Row[], targetLabel: RegExp): MemberTableCols | null {
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r] ?? [];
+    for (let c = 0; c < row.length; c++) {
+      if (str(row[c]).toLowerCase() !== "name") continue;
+      let targetC = -1;
+      let queryC = -1;
+      let convC = -1;
+      for (let c2 = c + 1; c2 < row.length; c2++) {
+        const t = str(row[c2]).toLowerCase();
+        if (targetC < 0 && targetLabel.test(t)) targetC = c2;
+        if (t.includes("total queries")) queryC = c2;
+        if (t.includes("total converted")) convC = c2;
+      }
+      if (targetC >= 0) return { headerR: r, nameC: c, targetC, queryC, convC };
+      break; // this row's "Name" header lacks the target column — keep scanning
+    }
+  }
+  return null;
+}
+
+/** Read one member table's rows into a nameKey → numbers map (stops at "Total"). */
+function readMemberTable(
+  rows: Row[],
+  table: MemberTableCols | null
+): Map<string, { target: number; queries: number; converted: number }> {
+  const out = new Map<string, { target: number; queries: number; converted: number }>();
+  if (!table) return out;
+  for (let r = table.headerR + 1; r < rows.length; r++) {
+    const row = rows[r] ?? [];
+    const name = str(row[table.nameC]);
+    if (!name) continue;
+    if (name.toLowerCase().startsWith("total")) break;
+    out.set(normName(name), {
+      target: num(row[table.targetC]),
+      queries: table.queryC >= 0 ? num(row[table.queryC]) : 0,
+      converted: table.convC >= 0 ? num(row[table.convC]) : 0,
+    });
+  }
+  return out;
 }
 
 function parseQuotes(ws: XLSX.WorkSheet | null): Quote[] {
@@ -485,7 +556,8 @@ export interface ParsedWorkbook {
 
 async function fetchAndParse(): Promise<ParsedWorkbook> {
   const { wb, source } = await readWorkbook();
-  const salesWs = findSheet(wb, ["sales data", "sales"]);
+  const { ws: salesWs, tabName: salesTab } = pickSalesSheet(wb);
+  const salesMonth = salesTabMonth(salesTab);
   const dashWs = findSheet(wb, ["dashboard"]);
   const quoteWs = findSheet(wb, ["qout", "quot"]);
   const guideWs = findSheet(wb, ["comparison"]);
@@ -497,12 +569,24 @@ async function fetchAndParse(): Promise<ParsedWorkbook> {
     ? parseDashboardExtras(rowsOf(dashWs))
     : { monthLabel: "", monthTarget: 0, fixedDailyTarget: 0, targets: new Map<string, { target: number; queries: number; converted: number }>() };
   const dailyPoints = parseDaily(salesRows);
-  const dailyTargets = new Map(dailyPoints.map((d) => [d.date, d.target]));
+  // the sheet's daily-target block belongs to the month its tab represents.
+  // When the block still carries an older month's dates (a copied-over block
+  // the manager hasn't reset yet), those rows would graft stale targets onto
+  // dead dates and blank the real month — keep only the tab's own month.
+  const dailyTargets = new Map(
+    dailyPoints
+      .filter((d) => !salesMonth.key || monthKeyOfDate(d.date) === salesMonth.key)
+      .map((d) => [d.date, d.target])
+  );
 
   return {
     source,
     sheetTitle: wb.SheetNames[0] ?? "Sales Dashboard",
-    monthLabel: extras.monthLabel || wb.SheetNames[0]?.replace(/\s*(Sales Dashboard|Dashboard)\s*/i, "").trim() || "This Month",
+    monthLabel:
+      extras.monthLabel ||
+      salesMonth.label ||
+      wb.SheetNames[0]?.replace(/\s*(Sales Dashboard|Dashboard)\s*/i, "").trim() ||
+      "This Month",
     monthTarget: extras.monthTarget,
     fixedDailyTarget: extras.fixedDailyTarget || (dailyPoints.length ? dailyPoints[dailyPoints.length - 1].target : 0),
     memberTargets: extras.targets,
