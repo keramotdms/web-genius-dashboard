@@ -33,7 +33,11 @@ export interface SnapshotTargets {
 }
 
 export interface CaptureOptions {
-  /** the sheet's month label — targets are applied to this month only */
+  /** the month the sheet data covers ("2026-11") — targets apply to it only.
+   *  Preferred; falls back to parsing monthLabel when missing. */
+  monthKey?: string;
+  /** the sheet's month label — used as the snapshot's display label when it
+   *  actually names a month ("November 2026"), ignored for "This Month" */
   monthLabel?: string;
   /** member targets known for the sheet's month (from the dashboard table) */
   targets?: SnapshotTargets;
@@ -87,7 +91,9 @@ function totalsOf(rows: SalesOrder[]) {
 export async function captureSnapshots(orders: SalesOrder[], opts: CaptureOptions = {}): Promise<void> {
   try {
     await ensureSchema();
-    const sheetMonthKey = monthKeyFromLabel(opts.monthLabel || "");
+    const sheetMonthKey = opts.monthKey || monthKeyFromLabel(opts.monthLabel || "");
+    // a real label only when it names a month — "This Month" is not a label
+    const sheetLabel = monthKeyFromLabel(opts.monthLabel || "") ? (opts.monthLabel || "").trim() : "";
 
     // group rows by the month of their order date
     const groups = new Map<string, SalesOrder[]>();
@@ -110,12 +116,8 @@ export async function captureSnapshots(orders: SalesOrder[], opts: CaptureOption
         targetsJson = JSON.stringify(opts.targets);
       }
 
-      // label: keep the stored one, but pick up the sheet's label when the
-      // month never got a proper one
-      const monthLabel =
-        existing?.monthLabel ||
-        (sheetMonthKey === monthKey ? opts.monthLabel || "" : "") ||
-        labelFromMonthKey(monthKey);
+      // label: keep the stored one, else the sheet's label, else derive it
+      const monthLabel = existing?.monthLabel || sheetLabel || labelFromMonthKey(monthKey);
 
       // nothing changed — skip the rewrite (the common case: every dashboard
       // load with an unchanged month lands here)

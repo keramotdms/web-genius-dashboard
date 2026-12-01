@@ -222,6 +222,7 @@ export async function loadDashboardData(force = false): Promise<DashboardData> {
   // history: keep the app database's monthly snapshots in step with what the
   // dashboard is showing (unchanged months are skipped via a content signature)
   await captureSnapshots(orders, {
+    monthKey: data.monthKey,
     monthLabel: data.monthLabel,
     targets: targetsFromMembers(data.members),
   });
@@ -294,6 +295,7 @@ export async function syncOrdersFromSheet(): Promise<{
   if (rows.length > 0) await db.order.createMany({ data: rows });
   // store the freshly imported month (with the sheet's targets) as history
   await captureSnapshots(sheetData.orders, {
+    monthKey: sheetData.monthKey,
     monthLabel: sheetData.monthLabel,
     targets: targetsFromMembers(sheetData.members),
   });
