@@ -18,7 +18,7 @@ export async function POST() {
   try {
     const data = await loadDashboardData();
     const k = data.kpis;
-    const topMembers = data.members.filter((m) => m.achievement > 0).slice(0, 5);
+    const topMembers = data.members.filter((m) => m.cmsSales > 0).slice(0, 5);
     const serviceSplit = Object.entries(k.byService)
       .sort((a, b) => b[1] - a[1])
       .map(([p, v]) => `${p}: ${usd(v)}`)
@@ -32,16 +32,18 @@ export async function POST() {
 
 DATA:
 Month: ${k.monthLabel}
-Month target: ${usd(k.monthTarget)}
-Total achievement: ${usd(k.achievement)} (${k.achievementPct}% of target)
+Month target (this is a CMS target): ${usd(k.monthTarget)}
+CMS achievement: ${usd(k.achievement)} (${k.achievementPct}% of target)
 Away from target: ${usd(k.awayFromTarget)}
+All service lines combined: ${usd(k.totalSales)} (CMS + everything else)
+CMS vs others split: CMS ${usd(k.cmsSales)}, other service lines ${usd(k.otherSales)}, cross-sell ${usd(k.crossSales)}
 Green (fresh) sales: ${usd(k.greenSales)}; Yellow (repeat) sales: ${usd(k.repeatOrders)}
-Daily average sales: ${usd(k.dailyAvgSales)} vs fixed daily target ${usd(k.fixedDailyTarget)}
+Daily average CMS sales: ${usd(k.dailyAvgCms)} vs fixed daily target ${usd(k.fixedDailyTarget)} (all-lines daily average ${usd(k.dailyAvgSales)})
 Orders: ${k.totalOrders} total, ${k.deliveredOrders} delivered, ${k.wipOrders} WIP
 Query funnel: ${data.funnel.queries} queries handled, ${data.funnel.converted} converted (${Math.round(data.funnel.convRate * 100)}% conversion rate), ${usd(data.funnel.queryRevenue)} sales came from Conversion/Query rows and ${usd(data.funnel.briefRevenue)} from Brief/Invitation rows
 Platform split: ${serviceSplit}
 Source split: ${sourceSplit}
-Top members: ${topMembers.map((m) => `${m.name} ${usd(m.achievement)} (${m.orders} orders, ${m.queries} queries, ${m.converted} converted)`).join("; ") || "none yet"}
+Top members (by CMS sales): ${topMembers.map((m) => `${m.name} CMS ${usd(m.cmsSales)} (all lines ${usd(m.achievement)}, ${m.orders} orders, ${m.queries} queries, ${m.converted} converted)`).join("; ") || "none yet"}
 Days into month covered by data: ${data.daily.length}`;
 
     // The AI chain (Gemini direct → OpenRouter fallback) must ALWAYS fit
@@ -100,18 +102,18 @@ function ruleBasedInsights(data: DashboardData): string {
   const behind = pct < dayPct;
   const pace = behind ? "behind" : "ahead of";
   const conv = Math.round(data.funnel.convRate * 100);
-  const top = [...data.members].filter((m) => m.achievement > 0).sort((a, b) => b.achievement - a.achievement)[0];
+  const top = [...data.members].filter((m) => m.cmsSales > 0).sort((a, b) => b.cmsSales - a.cmsSales)[0];
   const topSource = Object.entries(k.bySource).sort((a, b) => b[1] - a[1])[0];
   const topPlatform = Object.entries(k.byService).sort((a, b) => b[1] - a[1])[0];
-  const lowPerformers = data.members.filter((m) => m.target > 0 && m.achievement / m.target < 0.2).length;
+  const lowPerformers = data.members.filter((m) => m.target > 0 && m.cmsSales / m.target < 0.2).length;
 
   const lines = [
-    `- Pace check: ${usd(k.achievement)} achieved (${pct}% of the ${usd(k.monthTarget)} target) with ${data.daily.length} days of data — you are ${pace} the linear pace${behind ? `, and ${usd(k.awayFromTarget)} still to go.` : ". Keep the rhythm."}`,
-    `- Daily discipline: averaging ${usd(k.dailyAvgSales)}/day vs the fixed ${usd(k.fixedDailyTarget)}/day target — ${k.dailyAvgSales >= k.fixedDailyTarget ? "target met, protect this streak" : `need ${usd(k.fixedDailyTarget - k.dailyAvgSales)} more per day to stay on track`}.`,
+    `- Pace check: ${usd(k.achievement)} CMS achieved (${pct}% of the ${usd(k.monthTarget)} CMS target) with ${data.daily.length} days of data — you are ${pace} the linear pace${behind ? `, and ${usd(k.awayFromTarget)} still to go.` : ". Keep the rhythm."} All service lines together: ${usd(k.totalSales)}.`,
+    `- Daily discipline: averaging ${usd(k.dailyAvgCms)}/day in CMS sales vs the fixed ${usd(k.fixedDailyTarget)}/day target — ${k.dailyAvgCms >= k.fixedDailyTarget ? "target met, protect this streak" : `need ${usd(k.fixedDailyTarget - k.dailyAvgCms)} more per day to stay on track`}.`,
     `- Query engine: ${data.funnel.queries} queries handled, ${data.funnel.converted} converted (${conv}%), bringing ${usd(data.funnel.queryRevenue)} from Conversion/Query rows — ${conv >= 20 ? "conversion is healthy, push query volume" : "conversion needs attention: follow up stalled briefs"}.`,
     `- Brief channel: ${usd(data.funnel.briefRevenue)} came from Brief/Invitation rows — ${data.funnel.briefRevenue > 0 ? "worth nurturing, it converts warm clients" : "untapped so far this month"}.`,
     top
-      ? `- Top performer: ${top.name} leads with ${usd(top.achievement)} (${top.orders} orders, ${top.queries} queries) — share their follow-up playbook with the team.`
+      ? `- Top CMS seller: ${top.name} leads with ${usd(top.cmsSales)} in CMS (all lines ${usd(top.achievement)}, ${top.orders} orders, ${top.queries} queries) — share their follow-up playbook with the team.`
       : `- No member sales recorded yet — kick off outreach today.`,
     `- Concentration risk: ${topSource ? `top source is ${topSource[0]} (${usd(topSource[1])})` : "no source data"} and ${topPlatform ? `top platform is ${topPlatform[0]} (${usd(topPlatform[1])})` : "no platform data"}${lowPerformers ? `; ${lowPerformers} member(s) are below 20% of target — pair them with stronger closers.` : "."}`,
   ];

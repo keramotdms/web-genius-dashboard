@@ -17,7 +17,10 @@ export interface SalesOrder {
 
 export interface DailyPoint {
   date: string;
+  /** all service lines combined for that day */
   sales: number;
+  /** CMS-platform sales only — the daily target is a CMS target */
+  cms: number;
   target: number;
 }
 
@@ -40,7 +43,8 @@ export interface MemberPerf {
   briefRevenue: number;
   /** service-line split (all lines combined = achievement)
    *  CMS     — orders on the CMS platforms (WordPress, Wix, Shopify,
-   *            Squarespace, Webflow)
+   *            Squarespace, Webflow). The member target is a CMS target:
+   *  progress/gap run on cmsSales, not the all-lines achievement.
    *  Others  — every other service line (custom development, and anything
    *            new the sheet introduces later)
    *  Cross-sell — orders whose source is "Cross_Sell" (extra service sold
@@ -117,6 +121,7 @@ export interface MonthMemberRow {
   otherSales: number;
   crossSales: number;
   orders: number;
+  /** target − cmsSales — the target is a CMS target, so the gap is CMS-only */
   gap: number;
 }
 
@@ -165,12 +170,20 @@ export interface InstructionSection {
 export interface Kpis {
   monthLabel: string;
   monthTarget: number;
+  /** CMS achievement — the month target is a CMS target, so the headline
+   *  comparison (target vs achievement vs gap) runs on CMS sales only.
+   *  Same number as cmsSales below. */
   achievement: number;
+  /** every service line combined (CMS + others) — the order-book total */
+  totalSales: number;
   awayFromTarget: number;
   achievementPct: number;
   greenSales: number;
   repeatOrders: number;
   dailyAvgSales: number;
+  /** daily pace of CMS sales only — the honest comparison against the
+   *  (CMS) fixed daily target */
+  dailyAvgCms: number;
   fixedDailyTarget: number;
   totalOrders: number;
   deliveredOrders: number;

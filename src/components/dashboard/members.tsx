@@ -92,7 +92,8 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
   const { theme } = useTheme();
   const chart = getChartUI(theme);
   const chartColors = getChartColors(theme);
-  const [sortKey, setSortKey] = useState<SortKey>("achievement");
+  // default ranking = CMS sales — the target is a CMS target
+  const [sortKey, setSortKey] = useState<SortKey>("cmsSales");
   const [asc, setAsc] = useState(false);
   const [teamFilter, setTeamFilter] = useState<TeamFilter>("all");
   const funnel = data.funnel;
@@ -251,11 +252,12 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
     [data.members, teamFilter, cmsPlaceholders]
   );
 
+  // top performer = the best CMS seller (the target is a CMS target)
   const topPerformer = useMemo(
     () =>
       visibleMembers.reduce(
-        (best, m) => (m.achievement > best.achievement ? m : best),
-        visibleMembers[0] ?? { name: "", achievement: 0 } as MemberPerf
+        (best, m) => (m.cmsSales > best.cmsSales ? m : best),
+        visibleMembers[0] ?? { name: "", cmsSales: 0 } as MemberPerf
       ),
     [visibleMembers]
   );
@@ -272,12 +274,12 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
   const chartData = useMemo(
     () =>
       [...visibleMembers]
-        .filter((m) => m.achievement > 0 || m.target > 0)
-        .sort((a, b) => b.achievement - a.achievement)
+        .filter((m) => m.cmsSales > 0 || m.target > 0)
+        .sort((a, b) => b.cmsSales - a.cmsSales)
         .slice(0, 10)
         .map((m) => ({
           name: m.name.split(" ").slice(-2).join(" "),
-          Achievement: m.achievement,
+          CMS: m.cmsSales,
           Target: m.target,
         })),
     [visibleMembers]
@@ -314,7 +316,7 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
   };
 
   // funnel visual: counts only (queries = full width, converted proportional)
-  const totalRevenueHint = data.kpis.achievement || 1;
+  const totalRevenueHint = data.kpis.totalSales || 1;
   const funnelSteps = [
     { label: "Queries handled", value: funnel.queries, color: "bg-sky-400", icon: MessageSquareQuote, widthPct: 100 },
     {
@@ -335,9 +337,9 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
         <Badge variant="outline" className="border-border bg-accent text-accent-foreground">
           {withTarget} with targets
         </Badge>
-        {topPerformer?.achievement > 0 && (
+        {topPerformer?.cmsSales > 0 && (
           <Badge variant="outline" className="gap-1 border-amber-400/25 bg-amber-400/10 text-amber-300">
-            <Crown className="h-3.5 w-3.5" /> Top performer: {topPerformer.name} ({money(topPerformer.achievement)})
+            <Crown className="h-3.5 w-3.5" /> Top CMS seller: {topPerformer.name} ({money(topPerformer.cmsSales)})
           </Badge>
         )}
       </div>
@@ -497,9 +499,9 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Achievement vs Target — Top 10</CardTitle>
+          <CardTitle className="text-base">CMS Achievement vs Target — Top 10</CardTitle>
           <CardDescription>
-            Teal bars are actual sales, grey bars are the monthly target
+            Ranked by CMS sales — the monthly target is a CMS target
             {teamFilter === "cms" ? " · showing CMS Sales Team only" : ""}
           </CardDescription>
         </CardHeader>
@@ -512,7 +514,7 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
               <Tooltip cursor={{ fill: chart.cursor }} formatter={(v: number) => money(v)} contentStyle={chart.tooltip} labelStyle={{ color: chart.tickStrong }} />
               <Legend />
               <Bar dataKey="Target" fill={chart.targetBar} radius={[0, 4, 4, 0]} barSize={9} />
-              <Bar dataKey="Achievement" fill={chart.sales} radius={[0, 4, 4, 0]} barSize={9}>
+              <Bar dataKey="CMS" fill={chart.sales} radius={[0, 4, 4, 0]} barSize={9}>
                 {chartData.map((_, i) => (
                   <Cell key={i} fill={chart.sales} />
                 ))}
@@ -636,7 +638,7 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
           {/* ── service-line totals (whole team, this month) ── */}
           <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
             {[
-              { icon: TrendingUp, chip: "bg-emerald-400/10 text-emerald-300", label: "Total sales (all lines)", value: money(data.kpis.achievement), sub: `${data.kpis.totalOrders} orders` },
+              { icon: TrendingUp, chip: "bg-emerald-400/10 text-emerald-300", label: "Total sales (all lines)", value: money(data.kpis.totalSales), sub: `${data.kpis.totalOrders} orders` },
               { icon: Layers, chip: "bg-sky-400/10 text-sky-300", label: "CMS platforms", value: money(data.kpis.cmsSales), sub: "WordPress · Wix · Shopify · Squarespace · Webflow" },
               { icon: Layers, chip: "bg-violet-400/10 text-violet-300", label: "Other service lines", value: money(data.kpis.otherSales), sub: "custom development & anything non-CMS" },
               { icon: Send, chip: "bg-fuchsia-400/10 text-fuchsia-300", label: "Cross-sell", value: money(data.kpis.crossSales), sub: "orders sourced \"Cross_Sell\"" },
@@ -681,14 +683,15 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
               </TableHeader>
               <TableBody>
                 {sorted.map((m) => {
-                  const pctVal = m.target > 0 ? Math.min(Math.round((m.achievement / m.target) * 100), 100) : 0;
-                  const over = m.target > 0 && m.achievement > m.target;
+                  // progress against the (CMS) target runs on CMS sales
+                  const pctVal = m.target > 0 ? Math.min(Math.round((m.cmsSales / m.target) * 100), 100) : 0;
+                  const over = m.target > 0 && m.cmsSales > m.target;
                   return (
                     <TableRow key={m.name} className={m.placeholder ? "opacity-70" : undefined}>
                       <TableCell className="font-medium">
                         <span className="inline-flex items-center gap-1.5">
                           {m.name}
-                          {m.name === topPerformer?.name && topPerformer.achievement > 0 && (
+                          {m.name === topPerformer?.name && topPerformer.cmsSales > 0 && (
                             <Award className="h-4 w-4 text-amber-400" aria-hidden="true" />
                           )}
                           {m.placeholder && (
@@ -855,13 +858,13 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
                       <TableHead>CMS Sales</TableHead>
                       <TableHead>Others</TableHead>
                       <TableHead>Cross-sell</TableHead>
-                      <TableHead>Gap</TableHead>
+                      <TableHead>Gap (CMS)</TableHead>
                       <TableHead>Orders</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {monthDetail.members.map((m) => {
-                      const over = m.hasTarget && m.totalSales > m.target;
+                      const over = m.hasTarget && m.cmsSales > m.target;
                       return (
                         <TableRow key={m.name}>
                           <TableCell className="font-medium">{m.name}</TableCell>

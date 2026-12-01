@@ -12,13 +12,14 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Area,
-  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
   Cell,
+  ComposedChart,
   LabelList,
   Legend,
+  Line,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -65,7 +66,8 @@ export default function Overview({ data }: Props) {
 
   const dailyData = data.daily.map((d) => ({
     date: shortDate(d.date),
-    Sales: d.sales,
+    CMS: d.cms,
+    "All services": d.sales,
     Target: d.target,
   }));
 
@@ -135,37 +137,37 @@ export default function Overview({ data }: Props) {
 
   const achievementPct = Math.min(Math.round(k.achievementPct), 100);
   const behind = k.awayFromTarget > 0;
-
   return (
     <div className="space-y-6">
       {/* ── Anchor metric — the one dominant element of the view ──────────
-         Total Achievement reads like an order-book line: a big tabular
-         figure, its baseline (the month target), one honest delta and a
-         slim progress rule. Everything else below stays quiet. */}
+         The month target is a CMS target, so the anchor tracks CMS
+         achievement: a big tabular figure against the target, one honest
+         delta and a slim progress rule. Everything else below stays quiet. */}
       <section
-        aria-label="Month achievement"
+        aria-label="Month CMS achievement"
         className="panel rounded-xl border bg-card px-5 py-5 sm:px-6"
       >
         <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
           <div className="min-w-0">
             <p className="text-sm font-medium text-muted-foreground">
-              {k.monthLabel} achievement
+              {k.monthLabel} CMS achievement
             </p>
             <p className="mt-1 font-mono text-5xl font-semibold leading-none tracking-tight tabular-nums text-foreground">
               {money(k.achievement)}
             </p>
             <p className="mt-2 text-sm text-muted-foreground">
               <span className="font-semibold text-foreground">{k.achievementPct}%</span> of the{" "}
-              <span className="tabular-nums">{money(k.monthTarget)}</span> target —{" "}
+              <span className="tabular-nums">{money(k.monthTarget)}</span> CMS target —{" "}
               <span className={behind ? "text-amber-300" : "text-emerald-300"}>
                 {behind ? `${money(k.awayFromTarget)} still to go` : "target beaten"}
               </span>
+              {" "}· all service lines {money(k.totalSales)}
             </p>
           </div>
           <div className="flex w-full max-w-64 grow basis-48 flex-col gap-2">
-            <Progress value={achievementPct} className="h-1.5" aria-label={`${k.achievementPct}% of month target`} />
+            <Progress value={achievementPct} className="h-1.5" aria-label={`${k.achievementPct}% of CMS month target`} />
             <p className="text-xs text-muted-foreground">
-              {achievementPct}% of target · daily pace {money(k.dailyAvgSales)} vs {money(k.fixedDailyTarget)}
+              {achievementPct}% of CMS target · daily pace {money(k.dailyAvgCms)} vs {money(k.fixedDailyTarget)}
             </p>
           </div>
         </div>
@@ -287,13 +289,15 @@ export default function Overview({ data }: Props) {
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader>
-            <CardTitle className="text-base">Daily Sales vs Daily Target</CardTitle>
-            <CardDescription>Track the pace of the month — the team's daily rhythm</CardDescription>
+            <CardTitle className="text-base">Daily CMS Sales vs Target</CardTitle>
+            <CardDescription>
+              CMS sales against the (CMS) daily target — every other service line rides along as "All services"
+            </CardDescription>
           </CardHeader>
           <CardContent className="h-72">
             {dailyData.length ? (
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={dailyData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+                <ComposedChart data={dailyData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                   <defs>
                     <linearGradient id="salesFill" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor={chart.sales} stopOpacity={0.3} />
@@ -312,10 +316,18 @@ export default function Overview({ data }: Props) {
                   <Legend />
                   <Area
                     type="monotone"
-                    dataKey="Sales"
+                    dataKey="CMS"
                     stroke={chart.sales}
                     strokeWidth={2}
                     fill="url(#salesFill)"
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="All services"
+                    stroke={chart.barRest}
+                    strokeWidth={1.5}
+                    dot={false}
+                    strokeOpacity={0.8}
                   />
                   <Area
                     type="monotone"
@@ -325,7 +337,7 @@ export default function Overview({ data }: Props) {
                     strokeDasharray="6 4"
                     fill="transparent"
                   />
-                </AreaChart>
+                </ComposedChart>
               </ResponsiveContainer>
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-muted-foreground">

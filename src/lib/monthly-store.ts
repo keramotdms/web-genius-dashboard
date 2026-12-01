@@ -184,7 +184,8 @@ export async function listMonthSummaries(): Promise<MonthSummary[]> {
  * Per-member numbers for one stored month — recomputed from the stored raw
  * rows at read time, so classifier improvements also fix history retroactively.
  * Members with a stored target but zero rows are listed too (zero row), same
- * philosophy as the live dashboard.
+ * philosophy as the live dashboard. The target is a CMS target, so gap =
+ * target − cmsSales and the list leads with the best CMS seller.
  */
 export async function getMonthDetail(monthKey: string): Promise<MonthDetail | null> {
   await ensureSchema();
@@ -255,21 +256,24 @@ export async function getMonthDetail(monthKey: string): Promise<MonthDetail | nu
     const t = tKey ? targets[tKey] : undefined;
     const name = t?.name || p?.name || key.replace(/\b\w/g, (c) => c.toUpperCase());
     const totalSales = round1(p?.totalSales ?? 0);
+    const cmsSales = round1(p?.cmsSales ?? 0);
     const hasTarget = !!t && Number(t.target) > 0;
     members.push({
       name,
       target: hasTarget ? Number(t!.target) : 0,
       hasTarget,
       totalSales,
-      cmsSales: round1(p?.cmsSales ?? 0),
+      cmsSales,
       otherSales: round1(p?.otherSales ?? 0),
       crossSales: round1(p?.crossSales ?? 0),
       orders: p?.orders ?? 0,
-      gap: hasTarget ? round1(Number(t!.target) - totalSales) : 0,
+      // the target is a CMS target — the gap is target − CMS sales
+      gap: hasTarget ? round1(Number(t!.target) - cmsSales) : 0,
     });
   }
 
-  members.sort((a, b) => b.totalSales - a.totalSales);
+  // best CMS seller first — the same ranking the live dashboard uses
+  members.sort((a, b) => b.cmsSales - a.cmsSales || b.totalSales - a.totalSales);
 
   return {
     monthKey: snap.monthKey,

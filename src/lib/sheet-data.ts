@@ -204,7 +204,9 @@ function parseDaily(rows: Row[]): DailyPoint[] {
   for (const row of rows) {
     const d = toDateStr(row?.[13]);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
-    map.set(d, { date: d, sales: num(row?.[14]), target: num(row?.[15]) });
+    // cms is recomputed from the real order rows in computeDashboard — the
+    // sheet's daily block only supplies per-date sales/target aggregates
+    map.set(d, { date: d, sales: num(row?.[14]), cms: 0, target: num(row?.[15]) });
   }
   return [...map.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
@@ -619,13 +621,15 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
   const byStatus: Record<string, number> = {};
   let green = 0;
   let yellow = 0;
-  let achievement = 0;
-  // service-line split across the whole team: CMS platforms vs everything else
+  // service-line split across the whole team. The month target is a CMS
+  // target, so "achievement" everywhere means CMS sales; everything sold
+  // beyond the CMS platforms is still tracked, as totalSales/others.
+  let allLines = 0;
   let cmsTotal = 0;
   let otherTotal = 0;
   let crossTotal = 0;
   for (const o of activeOrders) {
-    achievement += o.amount;
+    allLines += o.amount;
     const sp = splitOf(o);
     cmsTotal += sp.cms;
     otherTotal += sp.other;
@@ -639,12 +643,15 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
     else if (f === "yellow") yellow += o.amount;
   }
 
-  // daily series: sales recomputed from the active orders, targets from the sheet.
+  // daily series: sales recomputed from the active orders (all lines + the
+  // CMS-only line — the daily target is a CMS target), targets from the sheet.
   // sheet-only dates (zero-sale days) are kept so the chart shape is preserved.
   const salesByDate = new Map<string, number>();
+  const cmsByDate = new Map<string, number>();
   for (const o of activeOrders) {
     if (!o.date) continue;
     salesByDate.set(o.date, (salesByDate.get(o.date) ?? 0) + o.amount);
+    if (splitOf(o).cms > 0) cmsByDate.set(o.date, (cmsByDate.get(o.date) ?? 0) + o.amount);
   }
   const dateSet = new Set<string>([...p.dailyTargets.keys(), ...salesByDate.keys()]);
   const daily: DailyPoint[] = [...dateSet]
@@ -652,22 +659,27 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
     .map((d) => ({
       date: d,
       sales: Math.round((salesByDate.get(d) ?? 0) * 10) / 10,
+      cms: Math.round((cmsByDate.get(d) ?? 0) * 10) / 10,
       target: p.dailyTargets.get(d) ?? 0,
     }));
 
   const dailyAvg = daily.length ? daily.reduce((s, x) => s + x.sales, 0) / daily.length : 0;
+  const dailyAvgCms = daily.length ? daily.reduce((s, x) => s + x.cms, 0) / daily.length : 0;
   const monthTarget = p.monthTarget || 0;
-  const achievementPct = monthTarget ? Math.round((achievement / monthTarget) * 1000) / 10 : 0;
+  // the month target is a CMS target — the headline tracks CMS achievement
+  const achievementPct = monthTarget ? Math.round((cmsTotal / monthTarget) * 1000) / 10 : 0;
 
   const kpis: Kpis = {
     monthLabel: p.monthLabel,
     monthTarget,
-    achievement: Math.round(achievement * 10) / 10,
-    awayFromTarget: Math.round((monthTarget - achievement) * 10) / 10,
+    achievement: round1(cmsTotal),
+    totalSales: round1(allLines),
+    awayFromTarget: Math.round((monthTarget - cmsTotal) * 10) / 10,
     achievementPct,
     greenSales: green,
     repeatOrders: yellow,
     dailyAvgSales: Math.round(dailyAvg * 10) / 10,
+    dailyAvgCms: Math.round(dailyAvgCms * 10) / 10,
     fixedDailyTarget: p.fixedDailyTarget,
     totalOrders: activeOrders.length,
     deliveredOrders: activeOrders.filter((o) => o.status.toLowerCase() === "delivered").length,
@@ -793,7 +805,8 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
   }
   const members = [...perf.values()]
     .map((m) => {
-      m.gap = Math.round((m.target - m.achievement) * 10) / 10;
+      // the member target is a CMS target — the gap tracks CMS sales only
+      m.gap = Math.round((m.target - m.cmsSales) * 10) / 10;
       m.achievement = Math.round(m.achievement * 10) / 10;
       m.convRatio = m.queries ? Math.round((m.converted / m.queries) * 1000) / 1000 : 0;
       m.queryRevenue = Math.round(m.queryRevenue * 10) / 10;
@@ -803,7 +816,9 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
       m.crossSales = round1(m.crossSales);
       return m;
     })
-    .sort((a, b) => b.achievement - a.achievement);
+    // top of the list = the best CMS seller (the target is a CMS target);
+    // ties and CMS-less members fall back to their all-lines total
+    .sort((a, b) => b.cmsSales - a.cmsSales || b.achievement - a.achievement);
 
   // per-source funnel stats (queries/briefs/repeat orders → sales)
   const srcAgg = new Map<string, { orders: number; revenue: number; delivered: number; wip: number }>();
