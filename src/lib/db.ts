@@ -222,6 +222,21 @@ export function ensureSchema(): Promise<void> {
                 ('mlc_seed_minal_mridha_nayan', 'removed', 'Minal Mridha Nayan', 'minal mridha nayan')
          ON CONFLICT ("nameKey") DO NOTHING`,
       )
+      await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "MonthlySnapshot" (
+        "id" TEXT PRIMARY KEY,
+        "monthKey" TEXT NOT NULL UNIQUE,
+        "monthLabel" TEXT NOT NULL DEFAULT '',
+        "ordersCount" INTEGER NOT NULL DEFAULT 0,
+        "totalSales" DOUBLE PRECISION NOT NULL DEFAULT 0,
+        "cmsSales" DOUBLE PRECISION NOT NULL DEFAULT 0,
+        "otherSales" DOUBLE PRECISION NOT NULL DEFAULT 0,
+        "crossSales" DOUBLE PRECISION NOT NULL DEFAULT 0,
+        "ordersJson" TEXT NOT NULL DEFAULT '[]',
+        "targetsJson" TEXT NOT NULL DEFAULT '{}',
+        "signature" TEXT NOT NULL DEFAULT '',
+        "syncedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`)
       await migrateLegacySiteCategories()
     })().catch((e) => {
       // allow a retry on the next request if bootstrap failed

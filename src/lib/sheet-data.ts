@@ -15,6 +15,13 @@ import type {
 import { classifySite } from "./site-taxonomy";
 import { filterRemovedRows } from "./cms-team";
 import { loadMemberListEdits, type MemberListEdits } from "./member-list";
+import {
+  emptySplit,
+  monthKeyFromLabel,
+  monthKeyOfDate,
+  round1,
+  splitOf,
+} from "./service-split";
 
 const SHEET_ID = "1g2J_pA9F2Tn9nSreafvia3cbRoDRONYJwFW_RruWRPo";
 const GOOGLE_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=xlsx`;
@@ -529,8 +536,16 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
   let green = 0;
   let yellow = 0;
   let achievement = 0;
+  // service-line split across the whole team: CMS platforms vs everything else
+  let cmsTotal = 0;
+  let otherTotal = 0;
+  let crossTotal = 0;
   for (const o of activeOrders) {
     achievement += o.amount;
+    const sp = splitOf(o);
+    cmsTotal += sp.cms;
+    otherTotal += sp.other;
+    crossTotal += sp.cross;
     const svc = o.service.toLowerCase().startsWith("word") ? "WordPress" : o.service;
     byService[svc] = (byService[svc] ?? 0) + o.amount;
     bySource[o.source] = (bySource[o.source] ?? 0) + o.amount;
@@ -576,6 +591,9 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
     byService,
     bySource,
     byStatus,
+    cmsSales: round1(cmsTotal),
+    otherSales: round1(otherTotal),
+    crossSales: round1(crossTotal),
   };
 
   // member performance: targets from dashboard table joined with orders by name
@@ -599,6 +617,7 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
       queryRevenue: 0,
       briefOrders: 0,
       briefRevenue: 0,
+      ...emptySplit(),
     });
   }
   for (const o of activeOrders) {
@@ -611,6 +630,10 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
     if (existing) {
       existing.achievement += o.amount;
       existing.orders += 1;
+      const sp = splitOf(o);
+      existing.cmsSales += sp.cms;
+      existing.otherSales += sp.other;
+      existing.crossSales += sp.cross;
       const f = o.fresh.toLowerCase();
       if (f === "green") existing.green += o.amount;
       else if (f === "yellow") existing.yellow += o.amount;
@@ -638,6 +661,9 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
         queryRevenue: isQuerySrc(o.source) ? o.amount : 0,
         briefOrders: isBriefSrc(o.source) ? 1 : 0,
         briefRevenue: isBriefSrc(o.source) ? o.amount : 0,
+        cmsSales: splitOf(o).cms,
+        otherSales: splitOf(o).other,
+        crossSales: splitOf(o).cross,
       };
       perf.set(key, m);
     }
@@ -676,6 +702,7 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
         queryRevenue: 0,
         briefOrders: 0,
         briefRevenue: 0,
+        ...emptySplit(),
         placeholder: true,
       });
     }
@@ -687,6 +714,9 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
       m.convRatio = m.queries ? Math.round((m.converted / m.queries) * 1000) / 1000 : 0;
       m.queryRevenue = Math.round(m.queryRevenue * 10) / 10;
       m.briefRevenue = Math.round(m.briefRevenue * 10) / 10;
+      m.cmsSales = round1(m.cmsSales);
+      m.otherSales = round1(m.otherSales);
+      m.crossSales = round1(m.crossSales);
       return m;
     })
     .sort((a, b) => b.achievement - a.achievement);
@@ -728,8 +758,17 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
   };
   funnel.convRate = funnel.queries ? Math.round((funnel.converted / funnel.queries) * 1000) / 1000 : 0;
 
+  // "2026-11" — keys the monthly snapshot. Prefer the sheet's month label;
+  // fall back to the month most of the orders belong to.
+  const monthCount = new Map<string, number>();
+  for (const o of activeOrders) {
+    const mk = monthKeyOfDate(o.date);
+    if (mk) monthCount.set(mk, (monthCount.get(mk) ?? 0) + 1);
+  }
+  const majorityMonth = [...monthCount.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
   return {
     monthLabel: kpis.monthLabel,
+    monthKey: monthKeyFromLabel(kpis.monthLabel) || majorityMonth,
     sheetTitle: p.sheetTitle,
     fetchedAt: new Date().toISOString(),
     source: p.source,

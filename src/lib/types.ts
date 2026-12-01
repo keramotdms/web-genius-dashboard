@@ -38,6 +38,16 @@ export interface MemberPerf {
   queryRevenue: number;
   briefOrders: number;
   briefRevenue: number;
+  /** service-line split (all lines combined = achievement)
+   *  CMS     — orders on the CMS platforms (WordPress, Wix, Shopify,
+   *            Squarespace, Webflow)
+   *  Others  — every other service line (custom development, and anything
+   *            new the sheet introduces later)
+   *  Cross-sell — orders whose source is "Cross_Sell" (extra service sold
+   *            to an existing client) */
+  cmsSales: number;
+  otherSales: number;
+  crossSales: number;
   /** listed on the CMS roster but has no rows in the sheet yet */
   placeholder?: boolean;
 }
@@ -83,6 +93,36 @@ export interface SourceStat {
   wip: number;
   avg: number;
   pct: number;
+}
+
+/** One stored month in the app database (MonthlySnapshot summary — no raw rows). */
+export interface MonthSummary {
+  monthKey: string;
+  monthLabel: string;
+  ordersCount: number;
+  totalSales: number;
+  cmsSales: number;
+  otherSales: number;
+  crossSales: number;
+  syncedAt: string;
+}
+
+/** Per-member numbers for one stored month (computed from the stored raw rows). */
+export interface MonthMemberRow {
+  name: string;
+  target: number;
+  hasTarget: boolean;
+  totalSales: number;
+  cmsSales: number;
+  otherSales: number;
+  crossSales: number;
+  orders: number;
+  gap: number;
+}
+
+/** One stored month with its per-member breakdown (GET /api/history?month=…). */
+export interface MonthDetail extends MonthSummary {
+  members: MonthMemberRow[];
 }
 
 export interface FunnelStats {
@@ -138,10 +178,18 @@ export interface Kpis {
   byService: Record<string, number>;
   bySource: Record<string, number>;
   byStatus: Record<string, number>;
+  /** service-line totals across the whole team (CMS platforms vs the rest)
+   *  and the cross-sell total — mirrors the per-member split below */
+  cmsSales: number;
+  otherSales: number;
+  crossSales: number;
 }
 
 export interface DashboardData {
   monthLabel: string;
+  /** "2026-11" — the month this dashboard covers; used to key the monthly
+   *  snapshots stored in the app database */
+  monthKey: string;
   sheetTitle: string;
   fetchedAt: string;
   source: string;

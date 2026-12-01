@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import type { DashboardData, MemberPerf } from "@/lib/types";
+import { useEffect, useMemo, useState } from "react";
+import type { DashboardData, MemberPerf, MonthDetail, MonthSummary } from "@/lib/types";
 import type { MemberChangeRow } from "@/lib/member-list";
 import { CMS_SALES_TEAM, isCmsSalesMember, normKey } from "@/lib/cms-team";
 import { useTheme } from "@/hooks/use-theme";
@@ -35,6 +35,8 @@ import {
   ClipboardList,
   Crown,
   Filter,
+  History,
+  Layers,
   MessageSquareQuote,
   Send,
   Target,
@@ -45,7 +47,17 @@ import {
   UsersRound,
 } from "lucide-react";
 
-type SortKey = "achievement" | "target" | "green" | "yellow" | "orders" | "convRatio" | "queryRevenue";
+type SortKey =
+  | "achievement"
+  | "target"
+  | "cmsSales"
+  | "otherSales"
+  | "crossSales"
+  | "green"
+  | "yellow"
+  | "orders"
+  | "convRatio"
+  | "queryRevenue";
 type TeamFilter = "all" | "cms";
 
 function TeamChip({
@@ -152,6 +164,58 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
   const addedByAdmin = (changes ?? []).filter((c) => c.kind === "added");
   const removedByAdmin = (changes ?? []).filter((c) => c.kind === "removed");
 
+  // ── monthly history (the app database's own stored months) ──
+  const [months, setMonths] = useState<MonthSummary[] | null>(null);
+  const [selMonth, setSelMonth] = useState("");
+  const [monthDetail, setMonthDetail] = useState<MonthDetail | null>(null);
+  const [histLoading, setHistLoading] = useState(false);
+  const [histError, setHistError] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/history", { cache: "no-store" });
+        const json = await res.json();
+        if (!res.ok || !json.ok) throw new Error(json.error || "Failed to load history");
+        if (!alive) return;
+        const list = json.months as MonthSummary[];
+        setMonths(list);
+        if (list.length > 0) setSelMonth((cur) => cur || list[0].monthKey);
+      } catch (e) {
+        if (alive) setHistError(e instanceof Error ? e.message : "Failed to load history");
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!selMonth) return;
+    let alive = true;
+    setHistLoading(true);
+    setHistError("");
+    (async () => {
+      try {
+        const res = await fetch(`/api/history?month=${encodeURIComponent(selMonth)}`, { cache: "no-store" });
+        const json = await res.json();
+        if (!res.ok || !json.ok) throw new Error(json.error || "Failed to load the month");
+        if (alive) setMonthDetail(json.month as MonthDetail);
+      } catch (e) {
+        if (alive) {
+          setHistError(e instanceof Error ? e.message : "Failed to load the month");
+          setMonthDetail(null);
+        }
+      } finally {
+        if (alive) setHistLoading(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [selMonth]);
+
   // CMS roster members that have no rows in the sheet yet — shown as zero rows
   // in the CMS view so the manager still sees the full team list. Members the
   // admin removed (laid off / resigned) are kept out of the placeholders too.
@@ -175,6 +239,9 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
       queryRevenue: 0,
       briefOrders: 0,
       briefRevenue: 0,
+      cmsSales: 0,
+      otherSales: 0,
+      crossSales: 0,
       placeholder: true,
     }));
   }, [data.members, removedKeys]);
@@ -222,7 +289,10 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
   const head: Array<{ key: SortKey | null; label: string; cls?: string }> = [
     { key: null, label: "Member" },
     { key: "target", label: "Target" },
-    { key: "achievement", label: "Achievement" },
+    { key: "achievement", label: "Total Sales" },
+    { key: "cmsSales", label: "CMS Sales" },
+    { key: "otherSales", label: "Others" },
+    { key: "crossSales", label: "Cross-sell" },
     { key: "green", label: "Green" },
     { key: "yellow", label: "Yellow" },
     { key: null, label: "Progress" },
@@ -460,7 +530,7 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
               <CardDescription>
                 {teamFilter === "cms" ? `CMS Sales Team · ` : ""}
                 showing {sorted.length} of {data.members.length} members &middot; click a column header to sort &middot;
-                queries &amp; conversion come from the dashboard sheet, query sales are computed from order rows
+                total = CMS platforms + other service lines &middot; cross-sell counts the orders sourced "Cross_Sell"
               </CardDescription>
             </div>
             {isAdmin && (
@@ -563,9 +633,29 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
           )}
         </CardHeader>
         <CardContent>
+          {/* ── service-line totals (whole team, this month) ── */}
+          <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+            {[
+              { icon: TrendingUp, chip: "bg-emerald-400/10 text-emerald-300", label: "Total sales (all lines)", value: money(data.kpis.achievement), sub: `${data.kpis.totalOrders} orders` },
+              { icon: Layers, chip: "bg-sky-400/10 text-sky-300", label: "CMS platforms", value: money(data.kpis.cmsSales), sub: "WordPress · Wix · Shopify · Squarespace · Webflow" },
+              { icon: Layers, chip: "bg-violet-400/10 text-violet-300", label: "Other service lines", value: money(data.kpis.otherSales), sub: "custom development & anything non-CMS" },
+              { icon: Send, chip: "bg-fuchsia-400/10 text-fuchsia-300", label: "Cross-sell", value: money(data.kpis.crossSales), sub: "orders sourced \"Cross_Sell\"" },
+            ].map((c) => (
+              <div key={c.label} className="rounded-lg border bg-card p-3">
+                <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                  <span aria-hidden="true" className={`flex h-6 w-6 items-center justify-center rounded-md ${c.chip}`}>
+                    <c.icon className="h-3.5 w-3.5" />
+                  </span>
+                  {c.label}
+                </p>
+                <p className="mt-1.5 text-xl font-bold tracking-tight tabular-nums text-foreground">{c.value}</p>
+                <p className="text-[11px] text-muted-foreground">{c.sub}</p>
+              </div>
+            ))}
+          </div>
           {/* native overflow container with sticky header — reliable clipping */}
           <div className="max-h-[560px] w-full overflow-auto rounded-md border">
-            <Table className="min-w-[980px]">
+            <Table className="min-w-[1240px]">
               <TableHeader className="sticky top-0 z-10 bg-card shadow-sm">
                 <TableRow>
                   {head.map((h) => (
@@ -612,6 +702,9 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
                         {m.hasTarget ? money(m.target) : "—"}
                       </TableCell>
                       <TableCell className="font-semibold tabular-nums text-emerald-400">{money(m.achievement)}</TableCell>
+                      <TableCell className="tabular-nums text-sky-300">{m.cmsSales ? money(m.cmsSales) : "—"}</TableCell>
+                      <TableCell className="tabular-nums text-violet-300">{m.otherSales ? money(m.otherSales) : "—"}</TableCell>
+                      <TableCell className="tabular-nums text-fuchsia-300">{m.crossSales ? money(m.crossSales) : "—"}</TableCell>
                       <TableCell className="tabular-nums text-lime-400">{money(m.green)}</TableCell>
                       <TableCell className="tabular-nums text-amber-400">{money(m.yellow)}</TableCell>
                       <TableCell className="min-w-[140px]">
@@ -687,6 +780,119 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
               </TableBody>
             </Table>
           </div>
+        </CardContent>
+      </Card>
+
+      {/* ── Monthly history — the dashboard's own database, one snapshot per month ── */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <History className="h-5 w-5 text-primary" aria-hidden="true" />
+            Monthly History
+          </CardTitle>
+          <CardDescription>
+            Every month is snapshotted automatically on each sheet sync and stored in the app database —
+            when the sheet moves to the next month, the finished month stays here with its full
+            per-member breakdown (no manual dashboard sheet needed)
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {histError && <p className="text-xs font-medium text-rose-400">{histError}</p>}
+
+          {/* month picker */}
+          {months === null && !histError && <p className="text-sm text-muted-foreground">Loading stored months…</p>}
+          {months !== null && months.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              No month stored yet — the first snapshot lands as soon as the sheet data syncs.
+            </p>
+          )}
+          {months !== null && months.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {months.map((mo) => (
+                <button
+                  key={mo.monthKey}
+                  type="button"
+                  onClick={() => setSelMonth(mo.monthKey)}
+                  aria-pressed={mo.monthKey === selMonth}
+                  className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
+                    mo.monthKey === selMonth
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-primary"
+                  }`}
+                >
+                  {mo.monthLabel || mo.monthKey}
+                  <span className="tabular-nums opacity-80">{money(mo.totalSales)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* selected month */}
+          {histLoading && <p className="text-sm text-muted-foreground">Loading {selMonth}…</p>}
+          {!histLoading && monthDetail && (
+            <>
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+                {[
+                  { label: "Total sales", value: money(monthDetail.totalSales), cls: "text-emerald-400" },
+                  { label: "CMS platforms", value: money(monthDetail.cmsSales), cls: "text-sky-300" },
+                  { label: "Other lines", value: money(monthDetail.otherSales), cls: "text-violet-300" },
+                  { label: "Cross-sell", value: money(monthDetail.crossSales), cls: "text-fuchsia-300" },
+                  { label: "Orders", value: String(monthDetail.ordersCount), cls: "text-foreground" },
+                ].map((c) => (
+                  <div key={c.label} className="rounded-lg border bg-card p-3">
+                    <p className="text-xs font-medium text-muted-foreground">{c.label}</p>
+                    <p className={`mt-1 text-lg font-bold tabular-nums ${c.cls}`}>{c.value}</p>
+                  </div>
+                ))}
+              </div>
+              <div className="w-full overflow-x-auto rounded-md border">
+                <Table className="min-w-[760px]">
+                  <TableHeader>
+                    <TableRow className="bg-muted/60">
+                      <TableHead>Member</TableHead>
+                      <TableHead>Target</TableHead>
+                      <TableHead>Total Sales</TableHead>
+                      <TableHead>CMS Sales</TableHead>
+                      <TableHead>Others</TableHead>
+                      <TableHead>Cross-sell</TableHead>
+                      <TableHead>Gap</TableHead>
+                      <TableHead>Orders</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {monthDetail.members.map((m) => {
+                      const over = m.hasTarget && m.totalSales > m.target;
+                      return (
+                        <TableRow key={m.name}>
+                          <TableCell className="font-medium">{m.name}</TableCell>
+                          <TableCell className="tabular-nums text-muted-foreground">
+                            {m.hasTarget ? money(m.target) : "—"}
+                          </TableCell>
+                          <TableCell className="font-semibold tabular-nums text-emerald-400">
+                            {money(m.totalSales)}
+                          </TableCell>
+                          <TableCell className="tabular-nums text-sky-300">{m.cmsSales ? money(m.cmsSales) : "—"}</TableCell>
+                          <TableCell className="tabular-nums text-violet-300">{m.otherSales ? money(m.otherSales) : "—"}</TableCell>
+                          <TableCell className="tabular-nums text-fuchsia-300">{m.crossSales ? money(m.crossSales) : "—"}</TableCell>
+                          <TableCell>
+                            {m.hasTarget ? (
+                              <span className={over ? "font-medium text-emerald-400" : "text-rose-400"}>
+                                {over ? "+" : "−"}
+                                {money(Math.abs(m.gap)).slice(1)}
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </TableCell>
+                          <TableCell className="tabular-nums">{m.orders}</TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+            </>
+          )}
         </CardContent>
       </Card>
     </div>

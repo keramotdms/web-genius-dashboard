@@ -163,3 +163,27 @@ model Order {
   @@index([employee])
   @@index([origin])
 }
+
+// Monthly snapshots — the dashboard's OWN history database. Every month the
+// sheet covers is stored here (raw order rows + per-member targets), written
+// automatically whenever orders are synced from the sheet. When the sheet
+// flips to the next month and its rows replace the current ones, the old
+// month stays in this table forever — the dashboard can then show past
+// months without the manager ever building a manual dashboard sheet.
+// monthKey "2026-11"; signature skips redundant rewrites; targetsJson keeps
+// the member targets known for that month ({ nameKey: { name, target } }).
+model MonthlySnapshot {
+  id          String   @id @default(cuid())
+  monthKey    String   @unique
+  monthLabel  String   @default("")
+  ordersCount Int      @default(0)
+  totalSales  Float    @default(0)
+  cmsSales    Float    @default(0)
+  otherSales  Float    @default(0)
+  crossSales  Float    @default(0)
+  ordersJson  String   @default("[]")
+  targetsJson String   @default("{}")
+  signature   String   @default("")
+  syncedAt    DateTime @updatedAt
+  createdAt   DateTime @default(now())
+}

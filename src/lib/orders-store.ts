@@ -2,6 +2,7 @@ import { db, ensureSchema } from "./db";
 import { getDashboardData, getDashboardDataForOrders } from "./sheet-data";
 import { filterRemovedRows } from "./cms-team";
 import { loadMemberListEdits, type MemberListEdits } from "./member-list";
+import { captureSnapshots, targetsFromMembers } from "./monthly-store";
 import type { DashboardData, SalesOrder } from "./types";
 
 const DB_SOURCE = "Dashboard database (editable)";
@@ -200,6 +201,10 @@ export async function loadDashboardData(force = false): Promise<DashboardData> {
   if (sheetData.source === "Google Sheets (live)" && sheetData.orders.length > 0) {
     const dbSheetRows = orders.filter((o) => o.origin !== "ui");
     if (ordersSignature(dbSheetRows) !== ordersSignature(sheetData.orders)) {
+      // month-flip protection: before the sheet rows are replaced, freeze the
+      // month currently in the database into its own snapshot — this is the
+      // only moment that month's final state still exists
+      await captureSnapshots(dbSheetRows);
       try {
         await db.order.deleteMany({ where: { origin: { not: "ui" } } });
         await db.order.createMany({ data: sheetSeedRows(sheetData.orders) });
@@ -214,6 +219,12 @@ export async function loadDashboardData(force = false): Promise<DashboardData> {
   }
 
   const data = await getDashboardDataForOrders(orders, false, edits);
+  // history: keep the app database's monthly snapshots in step with what the
+  // dashboard is showing (unchanged months are skipped via a content signature)
+  await captureSnapshots(orders, {
+    monthLabel: data.monthLabel,
+    targets: targetsFromMembers(data.members),
+  });
   return { ...data, source: DB_SOURCE };
 }
 
@@ -259,8 +270,32 @@ export async function syncOrdersFromSheet(): Promise<{
     );
   }
   const kept = await db.order.count({ where: { origin: "ui" } });
+  // freeze whatever months the outgoing sheet rows cover before they are gone
+  const outgoing = await db.order.findMany({ where: { origin: { not: "ui" } } });
+  await captureSnapshots(
+    outgoing.map((r) => ({
+      id: r.id,
+      origin: r.origin,
+      employee: r.employee,
+      department: r.department,
+      date: r.date,
+      source: r.source,
+      profile: r.profile,
+      clientId: r.clientId,
+      orderNo: r.orderNo,
+      service: r.service || "Other",
+      status: r.status || "Unknown",
+      amount: r.amount,
+      fresh: r.fresh,
+    }))
+  );
   await db.order.deleteMany({ where: { origin: { not: "ui" } } });
   const rows = sheetSeedRows(sheetData.orders);
   if (rows.length > 0) await db.order.createMany({ data: rows });
+  // store the freshly imported month (with the sheet's targets) as history
+  await captureSnapshots(sheetData.orders, {
+    monthLabel: sheetData.monthLabel,
+    targets: targetsFromMembers(sheetData.members),
+  });
   return { imported: rows.length, total: rows.length + kept, kept };
 }
