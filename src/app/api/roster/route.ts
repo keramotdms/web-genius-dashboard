@@ -1,10 +1,12 @@
 /**
  * GET /api/roster — Station-Wise Shift Roster data.
  *
- * The team roster lives on a Google Sheet published to the web. The fetch +
- * fallback chain (live sheet → instance memory → bundled snapshot) lives in
- * src/lib/roster-data.ts, shared with the shift-assignment API so rule
- * validation sees exactly the same data the UI renders.
+ * The roster lives ENTIRELY in the database (RosterStation → RosterMember +
+ * RosterProfile); the roster sheet is not consulted at read time. On the
+ * first read the tables are seeded once (live sheet best-effort → bundled
+ * snapshot fallback, guarded by a RosterMeta marker) — see
+ * src/lib/roster-data.ts, shared with the shift-assignment and manage APIs
+ * so rule validation sees exactly the same data the UI renders.
  *
  * PROFILE PRIVACY: profile names & CMS are only included for a valid admin
  * session (wg_admin_session cookie, DB-backed). Everyone else gets stations
@@ -20,16 +22,33 @@ export const dynamic = "force-dynamic";
 
 export async function GET(): Promise<NextResponse<RosterApiResponse & { profilesVisible: boolean }>> {
   const admin = await isAdmin();
-  const { stations, stats, source } = await getComputedRoster();
+  try {
+    const { stations, stats, source } = await getComputedRoster();
 
-  if (!source.grid) {
+    // privacy rule: no admin session → no profile names leave the server
+    const { stations: safeStations, profilesVisible } = applyProfilePrivacy(stations, admin);
+    return NextResponse.json(
+      {
+        ok: true,
+        syncedAt: source.syncedAt,
+        source: "database",
+        stale: false,
+        isAdmin: admin,
+        profilesVisible,
+        stations: safeStations,
+        stats,
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (e) {
+    console.error("GET /api/roster failed:", e);
     return NextResponse.json(
       {
         ok: false,
         syncedAt: new Date().toISOString(),
-        source: "snapshot",
+        source: "database",
         stale: true,
-        error: source.error,
+        error: "Roster database theke load kora jayni — ektu pore abar try korun.",
         isAdmin: admin,
         stations: [],
         stats: { totalStations: 0, totalMembers: 0, morning: 0, evening: 0, night: 0 },
@@ -38,21 +57,4 @@ export async function GET(): Promise<NextResponse<RosterApiResponse & { profiles
       { status: 200, headers: { "Cache-Control": "no-store" } }
     );
   }
-
-  // privacy rule: no admin session → no profile names leave the server
-  const { stations: safeStations, profilesVisible } = applyProfilePrivacy(stations, admin);
-  return NextResponse.json(
-    {
-      ok: true,
-      syncedAt: source.syncedAt,
-      source: source.source,
-      stale: source.source !== "sheet",
-      error: source.error,
-      isAdmin: admin,
-      profilesVisible,
-      stations: safeStations,
-      stats,
-    },
-    { headers: { "Cache-Control": "no-store" } }
-  );
 }

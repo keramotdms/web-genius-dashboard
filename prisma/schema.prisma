@@ -103,10 +103,8 @@ model HiddenSheetItem {
 }
 
 // Admin-assigned shifts for roster members (Roster tab). An override beats
-// both the sheet pin "Name (Night)" and the auto-assign, and survives every
-// sheet re-sync — the sheet stays the source of truth for members & profiles,
-// only the shift line is overridden. stationKey = "Elite Station::Station - 1"
-// (station names are stable across syncs; row indexes are not).
+// both the pinned shift (RosterMember.shift, originally the sheet pin
+// "Name (Night)") and the auto-assign. stationKey = "Elite Station::Station - 1".
 model RosterShiftOverride {
   id         String   @id @default(cuid())
   stationKey String
@@ -116,6 +114,60 @@ model RosterShiftOverride {
   updatedAt  DateTime @updatedAt
 
   @@unique([stationKey, memberName])
+}
+
+// The Station-Wise Shift Roster lives ENTIRELY in the database — the roster
+// sheet is no longer consulted at read time. The tables are seeded ONCE (live
+// sheet best-effort → bundled snapshot fallback) on the first roster read,
+// guarded by a RosterMeta marker; after that every change (members, profiles,
+// stations) happens through the dashboard's admin manage API. The old sheet
+// pins ("Name (Night)") became RosterMember.shift; RosterShiftOverride still
+// sits on top of them as the admin-assignable layer.
+model RosterStation {
+  id          String         @id @default(cuid())
+  group       String // "Elite Station" | "Next-Up Station"
+  stationName String // "Station - 1"
+  sortOrder   Int            @default(0)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  members     RosterMember[]
+  profiles    RosterProfile[]
+
+  @@unique([group, stationName])
+}
+
+model RosterMember {
+  id        String        @id @default(cuid())
+  station   RosterStation @relation(fields: [stationId], references: [id], onDelete: Cascade)
+  stationId String
+  name      String
+  // pinned shift from the original sheet ("Name (Night)") — "" = auto-assign
+  shift     String        @default("")
+  sortOrder Int           @default(0)
+  createdAt DateTime      @default(now())
+
+  @@unique([stationId, name])
+}
+
+model RosterProfile {
+  id        String        @id @default(cuid())
+  station   RosterStation @relation(fields: [stationId], references: [id], onDelete: Cascade)
+  stationId String
+  profile   String
+  tag       String        @default("")
+  cms       String        @default("")
+  sortOrder Int           @default(0)
+  createdAt DateTime      @default(now())
+
+  @@index([stationId])
+}
+
+// Tiny key/value store for one-time flags — currently only the roster seed
+// marker ("roster:seeded"), so a wiped station list is never silently
+// re-seeded over admin's real data.
+model RosterMeta {
+  key   String @id
+  value String
 }
 
 // Admin-managed member list edits for the Individual Performance section.

@@ -206,6 +206,43 @@ export function ensureSchema(): Promise<void> {
         "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
       )`)
       await db.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "RosterShiftOverride_stationKey_memberName_key" ON "RosterShiftOverride" ("stationKey", "memberName")`)
+      // Roster source-of-truth tables (station → members + profiles). The
+      // roster sheet is no longer consulted; these are seeded once (see
+      // src/lib/roster-data.ts) and managed from the dashboard afterwards.
+      await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "RosterStation" (
+        "id" TEXT PRIMARY KEY,
+        "group" TEXT NOT NULL,
+        "stationName" TEXT NOT NULL,
+        "sortOrder" INTEGER NOT NULL DEFAULT 0,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`)
+      await db.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "RosterStation_group_stationName_key" ON "RosterStation" ("group", "stationName")`)
+      await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "RosterMember" (
+        "id" TEXT PRIMARY KEY,
+        "stationId" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "shift" TEXT NOT NULL DEFAULT '',
+        "sortOrder" INTEGER NOT NULL DEFAULT 0,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "RosterMember_stationId_fkey" FOREIGN KEY ("stationId") REFERENCES "RosterStation" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+      )`)
+      await db.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "RosterMember_stationId_name_key" ON "RosterMember" ("stationId", "name")`)
+      await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "RosterProfile" (
+        "id" TEXT PRIMARY KEY,
+        "stationId" TEXT NOT NULL,
+        "profile" TEXT NOT NULL,
+        "tag" TEXT NOT NULL DEFAULT '',
+        "cms" TEXT NOT NULL DEFAULT '',
+        "sortOrder" INTEGER NOT NULL DEFAULT 0,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "RosterProfile_stationId_fkey" FOREIGN KEY ("stationId") REFERENCES "RosterStation" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+      )`)
+      await db.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "RosterProfile_stationId_idx" ON "RosterProfile" ("stationId")`)
+      await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "RosterMeta" (
+        "key" TEXT PRIMARY KEY,
+        "value" TEXT NOT NULL
+      )`)
       await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "MemberListChange" (
         "id" TEXT PRIMARY KEY,
         "kind" TEXT NOT NULL,

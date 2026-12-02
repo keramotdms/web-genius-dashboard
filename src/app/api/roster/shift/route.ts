@@ -1,17 +1,18 @@
 /**
  * POST /api/roster/shift   — admin assigns a roster member's shift from the
  *                            dashboard: { stationKey, memberName, shift, swap? }
- * DELETE /api/roster/shift — removes the override (revert to the sheet pin
- *                            / auto-assign): ?stationKey=…&memberName=…
+ * DELETE /api/roster/shift — removes the override (revert to the pinned
+ *                            shift / auto-assign): ?stationKey=…&memberName=…
  *
  * Admin-only (wg_admin_session cookie, DB-backed session). Overrides live in
  * the RosterShiftOverride table and are applied by GET /api/roster on top of
- * every fresh sheet sync, so the sheet stays the source of truth for members
- * & profiles while the shift line can be managed right here.
+ * every read. The roster itself (members, profiles, stations) lives in the
+ * RosterStation/RosterMember/RosterProfile tables and is edited through
+ * POST /api/roster/manage.
  *
  * ROSTER RULES (server-enforced):
- *   R1 — every station has exactly 3 members  (sheet-managed; surfaced in the
- *        UI, members cannot be added from the dashboard)
+ *   R1 — every station has exactly 3 members  (Rule enforced by
+ *        /api/roster/manage; the UI still surfaces any legacy break)
  *   R2 — the 3 members cover 3 DIFFERENT shifts: a plain POST that would put
  *        two members of the same station on the same shift is rejected 409.
  *        With `swap: true` (or implicitly, when the target shift is held by
@@ -75,20 +76,20 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       );
     }
 
-    // R2 — validate against the live roster (sheet + existing overrides),
+    // R2 — validate against the live roster (database + existing overrides),
     // the same pipeline the UI renders, before writing anything.
     const { stations } = await getComputedRoster();
     const station = stations.find((st) => `${st.group}::${st.stationName}` === stationKey);
     if (!station) {
       return NextResponse.json(
-        { ok: false, error: "Station ta current roster-e pawa jayni — sheet refresh hoyeche kina dekhun." },
+        { ok: false, error: "Station ta database-e pawa jayni — refresh kore abar try korun." },
         { status: 404 }
       );
     }
     const member = station.assignedMembers.find((m) => m.name === memberName);
     if (!member) {
       return NextResponse.json(
-        { ok: false, error: `${memberName} ke ei station-e pawa jayni — sheet-e name bodlachhe kina dekhun.` },
+        { ok: false, error: `${memberName} ke ei station-e pawa jayni — name bodleche kina dekhun.` },
         { status: 404 }
       );
     }
@@ -113,12 +114,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
 
     if (holders.length > 1) {
-      // station already runs a duplicate shift (sheet data) — a single target
-      // is ambiguous; the sheet must fix that first
+      // station already runs a duplicate shift (legacy pin data) — a single
+      // target is ambiguous; the roster must be fixed first (remove/pin a
+      // member via the manage controls)
       return NextResponse.json(
         {
           ok: false,
-          error: `${shift} shift-e ekhon ${holders.length} jon ache (${holders.join(", ")}) — age sheet-e duplicate ta thik korun.`,
+          error: `${shift} shift-e ekhon ${holders.length} jon ache (${holders.join(", ")}) — age duplicate ta thik korun.`,
           ruleConflict: { shift, holder: holders[0] },
         },
         { status: 409 }

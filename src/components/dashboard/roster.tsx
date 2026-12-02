@@ -1,32 +1,35 @@
 "use client";
 
 /**
- * Station-Wise Shift Roster — a tab that mirrors the team's roster sheet
- * app view (Elite Station = emerald/amber header, Next-Up Station =
+ * Station-Wise Shift Roster — a tab styled after the team's original roster
+ * sheet app view (Elite Station = emerald/amber header, Next-Up Station =
  * blue-cyan gradient header, Morning/Evening/Night shift badges).
  *
  * Card bodies follow the dashboard theme (bg-card / bg-muted / border
  * tokens — so they match the rest of the dashboard in light AND dark
- * mode) while the gradient headers keep the reference sheet look the
- * team picked.
+ * mode) while the gradient headers keep the reference look the team picked.
+ *
+ * DATA SOURCE: the dashboard database (RosterStation / RosterMember /
+ * RosterProfile). The roster sheet is gone — admins manage members,
+ * profiles and stations right here (POST /api/roster/manage).
  *
  * Rules:
  * 1. Profiles & CMS are admin-only. The server strips profile names for
  *    anyone without an admin session; the UI shows a locked row instead.
  * 2. Shifts are admin-assignable: with an admin session every member row
  *    gets a shift menu (POST/DELETE /api/roster/shift). Assignments are
- *    stored in RosterShiftOverride and applied on top of every sheet
- *    re-sync; everyone else sees the sheet/auto shifts read-only.
+ *    stored in RosterShiftOverride and applied on top of every read;
+ *    everyone else sees the pinned/auto shifts read-only.
  * 3. Roster rules (3 members per station, 3 different shifts, no shift
- *    doubled) are enforced server-side: the API refuses to put two members
- *    of one station on the same shift, and offers an explicit duty SWAP
- *    instead when the target shift is already held. The UI mirrors this —
- *    taken shifts render as "Swap with <name>".
+ *    doubled) are enforced server-side: the manage API caps a station at
+ *    3 members, the shift API refuses duplicate shifts and offers an
+ *    explicit duty SWAP instead when the target shift is already held.
+ *    The UI mirrors this — taken shifts render as "Swap with <name>".
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ALL_SHIFTS, shiftHoldersMap, stationKeyOf } from "@/lib/roster";
-import type { RosterApiResponse, RosterMember, RosterShift, RosterStation } from "@/lib/roster";
+import type { RosterApiResponse, RosterMember, RosterProfile, RosterShift, RosterStation } from "@/lib/roster";
 import { useAdmin } from "@/hooks/use-admin";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -51,12 +54,17 @@ import {
   Layers,
   Lock,
   Moon,
+  Pencil,
+  Plus,
   RefreshCw,
   Search,
   Sun,
   Sunset,
+  Trash2,
   Undo2,
+  UserPlus,
   Users,
+  X,
 } from "lucide-react";
 
 /* ---------------------------------------------------------------- */
@@ -142,6 +150,9 @@ function StationCard({
   onAssignShift,
   isProfilesOpen,
   onToggleProfiles,
+  canManage,
+  busyKey,
+  onManage,
 }: {
   station: RosterStation;
   visibleMembers: RosterStation["assignedMembers"];
@@ -152,10 +163,66 @@ function StationCard({
   onAssignShift: (station: RosterStation, member: RosterMember, shift: RosterShift | null) => void;
   isProfilesOpen: boolean;
   onToggleProfiles: () => void;
+  /** admin + not visitor mode — member/profile/station manage controls */
+  canManage: boolean;
+  busyKey: string | null;
+  onManage: (action: string, body: Record<string, unknown>, successMsg?: string) => void;
 }) {
   const isElite = station.group === "Elite Station";
   // who holds which shift — powers the swap hints (rule: ek shift-e ek jon)
   const holdersByShift = shiftHoldersMap(station);
+
+  // local manage state — inline member rename / add, profile edit / add
+  const [renameKey, setRenameKey] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [newMemberName, setNewMemberName] = useState("");
+  const [editProfileId, setEditProfileId] = useState<string | null>(null);
+  const [editProfileDraft, setEditProfileDraft] = useState({ profile: "", tag: "", cms: "" });
+  const [newProfileDraft, setNewProfileDraft] = useState({ profile: "", tag: "", cms: "" });
+
+  const submitRename = (member: RosterMember) => {
+    const name = renameValue.trim();
+    if (!name || name === member.name || !member.id) {
+      setRenameKey(null);
+      return;
+    }
+    onManage("rename-member", { memberId: member.id, name }, `${member.name} → ${name}`);
+    setRenameKey(null);
+  };
+
+  const submitNewMember = () => {
+    const name = newMemberName.trim();
+    if (!name || !station.id) return;
+    onManage("add-member", { stationId: station.id, name }, `${name} → ${station.stationName}`);
+    setNewMemberName("");
+  };
+
+  const startProfileEdit = (p: RosterProfile) => {
+    setEditProfileId(p.id ?? null);
+    setEditProfileDraft({ profile: p.profile, tag: p.tag, cms: p.cms });
+  };
+
+  const submitProfileEdit = () => {
+    const draft = {
+      profile: editProfileDraft.profile.trim(),
+      tag: editProfileDraft.tag.trim(),
+      cms: editProfileDraft.cms.trim(),
+    };
+    if (!draft.profile || !editProfileId) return;
+    onManage("update-profile", { profileId: editProfileId, ...draft }, "Profile updated");
+    setEditProfileId(null);
+  };
+
+  const submitNewProfile = () => {
+    const draft = {
+      profile: newProfileDraft.profile.trim(),
+      tag: newProfileDraft.tag.trim(),
+      cms: newProfileDraft.cms.trim(),
+    };
+    if (!draft.profile || !station.id) return;
+    onManage("add-profile", { stationId: station.id, ...draft }, `Profile "${draft.profile}" added`);
+    setNewProfileDraft({ profile: "", tag: "", cms: "" });
+  };
   return (
     <div
       className={`flex flex-col overflow-hidden rounded-xl bg-card text-foreground transition-all ${
@@ -184,6 +251,26 @@ function StationCard({
           </span>
           <h2 className="mt-1 text-lg font-bold text-white">{station.stationName}</h2>
         </div>
+        {canManage && (
+          <button
+            type="button"
+            disabled={busyKey === `delete-station:${station.id}`}
+            title={`${station.stationName} delete — member + profile o muche jabe`}
+            aria-label={`Delete ${station.stationName}`}
+            onClick={() => {
+              if (
+                window.confirm(
+                  `${station.stationName} delete korle tar shob member ar profile-o muche jabe. Sure?`
+                )
+              ) {
+                onManage("delete-station", { stationId: station.id }, `${station.stationName} deleted`);
+              }
+            }}
+            className="rounded-md border border-white/20 bg-white/10 p-1.5 text-white/90 transition-colors hover:border-red-300/60 hover:bg-red-500/80 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:cursor-wait disabled:opacity-50"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
 
       <div className="flex-1 space-y-3 p-5">
@@ -210,11 +297,59 @@ function StationCard({
               className="flex flex-col justify-between gap-2 rounded-lg border border-border bg-muted p-3 transition-colors hover:bg-accent sm:flex-row sm:items-center dark:bg-muted/40 dark:hover:bg-muted/70"
             >
               <div className="flex min-w-0 items-center gap-2">
-                <span className="truncate text-sm font-medium text-foreground">{member.name}</span>
+                {renameKey === member.key ? (
+                  <form
+                    className="flex min-w-0 items-center gap-1"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      submitRename(member);
+                    }}
+                  >
+                    <Input
+                      value={renameValue}
+                      onChange={(e) => setRenameValue(e.target.value)}
+                      className="h-7 w-44 text-sm"
+                      autoFocus
+                      aria-label={`Rename ${member.name}`}
+                    />
+                    <button
+                      type="submit"
+                      disabled={!renameValue.trim() || busyKey === `rename-member:${member.id}`}
+                      title="Save naam"
+                      className="rounded p-1 text-emerald-600 transition-colors hover:bg-emerald-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 dark:text-emerald-400"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRenameKey(null)}
+                      title="Cancel"
+                      className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </form>
+                ) : (
+                  <span className="truncate text-sm font-medium text-foreground">{member.name}</span>
+                )}
                 {member.isFemale && (
                   <span className="shrink-0 rounded-full bg-pink-100 px-2 py-0.5 text-[11px] font-medium text-pink-800 dark:bg-pink-950/50 dark:text-pink-200">
                     Girl
                   </span>
+                )}
+                {canManage && renameKey !== member.key && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRenameKey(member.key);
+                      setRenameValue(member.name);
+                    }}
+                    title="Naam change korun"
+                    aria-label={`Rename ${member.name}`}
+                    className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
@@ -227,7 +362,7 @@ function StationCard({
                         aria-label={`Assign shift for ${member.name}`}
                         title={
                           member.adminShift
-                            ? `Admin-assigned — sheet-e chilo: ${member.persistedShift ?? "auto"}`
+                            ? `Admin-assigned — aage chilo: ${member.persistedShift ?? "auto"}`
                             : "Shift assign korte click korun — free shift-e boshbe, karo jaygay thakle swap hobe"
                         }
                         className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-all hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-60 ${shiftBadgeClass(
@@ -292,7 +427,7 @@ function StationCard({
                         className="gap-2 text-xs"
                       >
                         <Undo2 className="h-3.5 w-3.5" />
-                        Sheet-e ferot (revert)
+                        Pin/auto-e ferot (revert)
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
@@ -303,22 +438,71 @@ function StationCard({
                     )}`}
                     title={
                       member.persistedShift
-                        ? "Shift set on the sheet"
-                        : "Shift auto-assigned (not pinned on the sheet)"
+                        ? "Pinned shift"
+                        : "Shift auto-assigned (kono pin nei)"
                     }
                   >
                     <ShiftIcon shift={member.shift} />
                     {member.shift}
                   </div>
                 )}
+                {canManage && member.id && (
+                  <button
+                    type="button"
+                    disabled={busyKey === `remove-member:${member.id}`}
+                    title={`${member.name} remove`}
+                    aria-label={`Remove ${member.name}`}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          `${member.name} ke ei station theke remove korle tar shift assignment-o muche jabe. Sure?`
+                        )
+                      ) {
+                        onManage("remove-member", { memberId: member.id }, `${member.name} removed`);
+                      }
+                    }}
+                    className="rounded-md border border-transparent p-1.5 text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-50"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             </div>
           ))
         )}
+
+        {canManage && station.memberCount < 3 && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitNewMember();
+            }}
+            className="flex items-center gap-2 rounded-lg border border-dashed border-border p-2.5"
+          >
+            <UserPlus className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <Input
+              value={newMemberName}
+              onChange={(e) => setNewMemberName(e.target.value)}
+              placeholder={`Notun member er naam (ekhon ${station.memberCount}/3)`}
+              className="h-8 text-sm"
+              aria-label={`Add member to ${station.stationName}`}
+            />
+            <Button
+              type="submit"
+              size="sm"
+              variant="outline"
+              disabled={!newMemberName.trim() || busyKey === `add-member:${station.id}`}
+            >
+              <Plus className="mr-1 h-3.5 w-3.5" />
+              Add
+            </Button>
+          </form>
+        )}
       </div>
 
-      {/* Profiles & CMS — admin only; locked bar (with count, no names) for others */}
-      {(station.profiles.length > 0 || (station.profileCount ?? 0) > 0) && (
+      {/* Profiles & CMS — admin only; locked bar (with count, no names) for others.
+          Admins also manage profiles right here (edit / remove / add). */}
+      {(station.profiles.length > 0 || (station.profileCount ?? 0) > 0 || canManage) && (
         <div className="border-t border-border bg-muted/30">
           {!canSeeProfiles ? (
             <div
@@ -355,26 +539,159 @@ function StationCard({
               {isProfilesOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
             </button>
           )}
-          {canSeeProfiles && !visitorMode && isProfilesOpen && station.profiles.length > 0 && (
+          {canSeeProfiles && !visitorMode && isProfilesOpen && (station.profiles.length > 0 || canManage) && (
             <div className="space-y-2.5 px-5 pb-3.5">
               <span className="text-[11px] font-medium text-muted-foreground">Profile list &amp; tags</span>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {station.profiles.map((p, idx) => (
-                  <div key={`${station.id}-${idx}`} className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate font-medium text-foreground">{p.profile}</span>
-                        {p.tag && (
-                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
-                            {p.tag}
-                          </span>
-                        )}
+                  <div
+                    key={p.id ?? `${station.id}-${idx}`}
+                    className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs"
+                  >
+                    {canManage && editProfileId && p.id === editProfileId ? (
+                      <form
+                        className="flex flex-col gap-1.5"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          submitProfileEdit();
+                        }}
+                      >
+                        <Input
+                          value={editProfileDraft.profile}
+                          onChange={(e) => setEditProfileDraft({ ...editProfileDraft, profile: e.target.value })}
+                          placeholder="Profile name"
+                          className="h-7 text-xs"
+                          autoFocus
+                          aria-label="Edit profile name"
+                        />
+                        <div className="flex gap-1.5">
+                          <Input
+                            value={editProfileDraft.tag}
+                            onChange={(e) => setEditProfileDraft({ ...editProfileDraft, tag: e.target.value })}
+                            placeholder="Tag (RDP…)"
+                            className="h-7 text-xs"
+                            aria-label="Edit profile tag"
+                          />
+                          <Input
+                            value={editProfileDraft.cms}
+                            onChange={(e) => setEditProfileDraft({ ...editProfileDraft, cms: e.target.value })}
+                            placeholder="CMS"
+                            className="h-7 text-xs"
+                            aria-label="Edit profile CMS"
+                          />
+                        </div>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="submit"
+                            disabled={!editProfileDraft.profile.trim() || busyKey === `update-profile:${editProfileId}`}
+                            title="Save"
+                            className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800 transition-colors hover:bg-emerald-200 disabled:opacity-50 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200 dark:hover:bg-emerald-900"
+                          >
+                            <Check className="h-3 w-3" /> Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditProfileId(null)}
+                            title="Cancel"
+                            className="rounded border border-border px-2 py-0.5 font-medium text-muted-foreground transition-colors hover:bg-muted"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate font-medium text-foreground">{p.profile}</span>
+                          {p.tag && (
+                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+                              {p.tag}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <span className="text-muted-foreground">{p.cms || "—"}</span>
+                          {canManage && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => startProfileEdit(p)}
+                                title="Profile edit"
+                                aria-label={`Edit profile ${p.profile}`}
+                                className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              >
+                                <Pencil className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyKey === `remove-profile:${p.id}`}
+                                title="Profile remove"
+                                aria-label={`Remove profile ${p.profile}`}
+                                onClick={() => {
+                                  if (window.confirm(`Profile "${p.profile}" remove korbe?`)) {
+                                    onManage("remove-profile", { profileId: p.id }, `Profile "${p.profile}" removed`);
+                                  }
+                                }}
+                                className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
-                      <span className="shrink-0 text-muted-foreground">{p.cms || "—"}</span>
-                    </div>
+                    )}
                   </div>
                 ))}
               </div>
+              {canManage && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    submitNewProfile();
+                  }}
+                  className="flex flex-col gap-1.5 rounded-md border border-dashed border-border px-2.5 py-2"
+                >
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                    <Plus className="h-3 w-3" />
+                    Notun profile add korun
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                    <Input
+                      value={newProfileDraft.profile}
+                      onChange={(e) => setNewProfileDraft({ ...newProfileDraft, profile: e.target.value })}
+                      placeholder="Profile name"
+                      className="h-8 text-xs"
+                      aria-label="New profile name"
+                    />
+                    <Input
+                      value={newProfileDraft.tag}
+                      onChange={(e) => setNewProfileDraft({ ...newProfileDraft, tag: e.target.value })}
+                      placeholder="Tag (optional)"
+                      className="h-8 text-xs"
+                      aria-label="New profile tag"
+                    />
+                    <Input
+                      value={newProfileDraft.cms}
+                      onChange={(e) => setNewProfileDraft({ ...newProfileDraft, cms: e.target.value })}
+                      placeholder="CMS (optional)"
+                      className="h-8 text-xs"
+                      aria-label="New profile CMS"
+                    />
+                  </div>
+                  <div className="flex justify-end">
+                    <Button
+                      type="submit"
+                      size="sm"
+                      variant="outline"
+                      disabled={!newProfileDraft.profile.trim() || busyKey === `add-profile:${station.id}`}
+                    >
+                      <Plus className="mr-1 h-3 w-3" />
+                      Add profile
+                    </Button>
+                  </div>
+                </form>
+              )}
             </div>
           )}
         </div>
@@ -402,6 +719,10 @@ export default function Roster() {
   const [visitorMode, setVisitorMode] = useState(false);
   const [expandedProfiles, setExpandedProfiles] = useState<Record<string, boolean>>({});
   const [assigning, setAssigning] = useState<string | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [showAddStation, setShowAddStation] = useState(false);
+  const [newStationGroup, setNewStationGroup] = useState<"Elite Station" | "Next-Up Station">("Elite Station");
+  const [newStationName, setNewStationName] = useState("");
 
   const { toast } = useToast();
   const admin = useAdmin((s) => s.admin);
@@ -496,7 +817,7 @@ export default function Roster() {
   const toggleProfiles = (stationId: string) =>
     setExpandedProfiles((prev) => ({ ...prev, [stationId]: !prev[stationId] }));
 
-  /** admin assigns/swaps/reverts a member's shift — DB override survives sheet re-syncs.
+  /** admin assigns/swaps/reverts a member's shift — stored in RosterShiftOverride.
    *  Taken shift + swap intent → server atomically exchanges duties (rule 2 kept). */
   const assignShift = useCallback(
     async (station: RosterStation, member: RosterMember, shift: RosterShift | null) => {
@@ -531,7 +852,7 @@ export default function Roster() {
             title: shift ? "Shift assigned" : "Shift reverted",
             description: shift
               ? `${member.name} → ${shift}`
-              : `${member.name} abar sheet/auto shift-e ferot gele.`,
+              : `${member.name} abar pinned/auto shift-e ferot gele.`,
           });
         }
       } catch (e) {
@@ -547,6 +868,38 @@ export default function Roster() {
     [payload?.isAdmin, load, toast]
   );
 
+  /** admin roster CRUD (stations / members / profiles) — POST /api/roster/manage.
+   *  The server recomputes the roster from the same tables, so every change
+   *  lands for everyone right after the reload. */
+  const manage = useCallback(
+    async (action: string, body: Record<string, unknown>, successMsg?: string): Promise<boolean> => {
+      if (!payload?.isAdmin) return false;
+      setBusyKey(`${action}:${String(body.stationId ?? body.memberId ?? body.profileId ?? "")}`);
+      try {
+        const res = await fetch("/api/roster/manage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action, ...body }),
+        });
+        const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (!res.ok || !json.ok) throw new Error(json.error ?? "Roster update kora jayni");
+        await load(true);
+        if (successMsg) toast({ title: successMsg });
+        return true;
+      } catch (e) {
+        toast({
+          title: "Roster update failed",
+          description: e instanceof Error ? e.message : "Abar try korun.",
+          variant: "destructive",
+        });
+        return false;
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [payload?.isAdmin, load, toast]
+  );
+
   return (
     <div className="space-y-6">
       {/* header card */}
@@ -557,11 +910,11 @@ export default function Roster() {
             Station-Wise Shift Roster
           </h2>
           <p className="mt-1 text-xs text-muted-foreground md:text-sm">
-            Live-synced from the team roster sheet
+            Roster data dashboard database-e save kora — kono sheet er upor nirbhorsito nei.
             {payload?.isAdmin
-              ? " — admin hisebe member-er shift ekhanei assign kora jay."
-              : " — shifts are edited on the sheet and land here on sync."}
-            {syncTime ? ` Last synced ${syncTime}.` : ""}
+              ? " Admin hisebe station, member, profile ar shift shob ekhanei manage kora jay."
+              : " Update gulo admin ra ekhanei kore — shohojae dekha jay."}
+            {syncTime ? ` Last updated ${syncTime}.` : ""}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
@@ -584,12 +937,76 @@ export default function Roster() {
               {visitorMode ? "Visitor Mode: ON" : "Visitor Mode"}
             </button>
           )}
+          {payload?.isAdmin && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setShowAddStation((v) => !v)}
+              aria-expanded={showAddStation}
+            >
+              <Plus className="mr-1 h-4 w-4" />
+              Notun Station
+            </Button>
+          )}
           <Button size="sm" variant="outline" onClick={() => load(true)} disabled={refreshing}>
             <RefreshCw className={`mr-1 h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
             {refreshing ? "Syncing…" : "Refresh"}
           </Button>
         </div>
       </div>
+
+      {/* admin: new station form — the roster lives in the DB, stations are created here */}
+      {payload?.isAdmin && showAddStation && (
+        <div className="space-y-3 rounded-xl border bg-card p-4 shadow-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <GroupShiftButton
+              active={newStationGroup === "Elite Station"}
+              onClick={() => setNewStationGroup("Elite Station")}
+              activeClass="bg-emerald-700 text-amber-50 shadow-sm dark:border dark:border-amber-400/60 dark:bg-emerald-800 dark:text-amber-300"
+            >
+              Elite Station
+            </GroupShiftButton>
+            <GroupShiftButton
+              active={newStationGroup === "Next-Up Station"}
+              onClick={() => setNewStationGroup("Next-Up Station")}
+              activeClass="bg-gradient-to-r from-blue-600 to-cyan-500 text-white shadow-md shadow-blue-500/25"
+            >
+              Next-Up Station
+            </GroupShiftButton>
+            <Input
+              value={newStationName}
+              onChange={(e) => setNewStationName(e.target.value)}
+              placeholder="Station - 9"
+              className="w-44"
+              aria-label="Notun station naam"
+            />
+            <Button
+              size="sm"
+              disabled={!newStationName.trim() || busyKey === "add-station:"}
+              onClick={async () => {
+                const done = await manage(
+                  "add-station",
+                  { group: newStationGroup, stationName: newStationName.trim() },
+                  `${newStationName.trim()} added`
+                );
+                if (done) {
+                  setNewStationName("");
+                  setShowAddStation(false);
+                }
+              }}
+            >
+              <Plus className="mr-1 h-3.5 w-3.5" />
+              Add
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setShowAddStation(false)}>
+              Cancel
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Notun station ta khali thakbe — station card theke 3 jon member add korte hobe (3 members × 3 shifts rule).
+          </p>
+        </div>
+      )}
 
       {/* stale / error banner */}
       {payload?.stale && payload.error && (
@@ -727,7 +1144,9 @@ export default function Roster() {
               ))}
             </div>
             <p className="mt-1.5 pl-6 text-[11px] font-normal opacity-80">
-              Member gulo roster sheet theke ashe — sheet-e 3 jon kore add/remove korle sync-er por ekhane auto-thik hoye jabe.
+              {payload?.isAdmin
+                ? "Admin login ache — station card thekei member add/remove kore ei break gulo ekhanei fix kora jay."
+                : "Admin login korle dashboard thekei member add/remove kore ei break gulo fix kora jay."}
             </p>
           </div>
         );
@@ -758,6 +1177,9 @@ export default function Roster() {
               onAssignShift={(st, m, sh) => void assignShift(st, m, sh)}
               isProfilesOpen={!!expandedProfiles[station.id]}
               onToggleProfiles={() => toggleProfiles(station.id)}
+              canManage={canAssign}
+              busyKey={busyKey}
+              onManage={(action, body, msg) => void manage(action, body, msg)}
             />
           ))}
         </div>
@@ -765,8 +1187,8 @@ export default function Roster() {
 
       <p className="text-center text-xs text-muted-foreground">
         {payload?.isAdmin
-          ? "Admin tip: shift badge-e click korle Morning/Evening/Night assign kora jay. Karo jaygay shift thakle duty SWAP hoy (dujoner duty bodle) — ek shift-e kokhono 2 jon boshbe na. Badge-er halka amber ring mane admin-assigned."
-          : "Ekta station-e 3 jon — Morning, Evening, Night, kokhono ek-i shift-e ek-er beshi na. Shift badlatte hole roster sheet-e kore niben; dashboard-e porer sync e update chole ashbe."}
+          ? "Admin tip: shift badge-e click korle Morning/Evening/Night assign kora jay (karu jaygay thakle duty SWAP hoy). Pencil icon diye member-er naam change hoy, X diye member/profile remove hoy, 3-er kom station-e member add kora jay — shob changes database-e save hoy."
+          : "Ekta station-e 3 jon — Morning, Evening, Night, kokhono ek-i shift-e ek-er beshi na. Shift badlate hole admin der shathe jogajog korun — database-e update shohojae ekhane dekha jay."}
       </p>
     </div>
   );

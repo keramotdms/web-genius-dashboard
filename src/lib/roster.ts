@@ -1,17 +1,20 @@
 /**
  * Station-Wise Shift Roster — parser + auto-assign engine.
  *
- * Data source: the team's roster sheet is published to the web
- * (docs.google.com/spreadsheets/d/e/2PACX-…/pubhtml). Google's published
- * pages embed the grid as a base64-encoded JSON payload; /api/roster
- * extracts it and feeds the raw grid to this module.
+ * Source of truth: the dashboard DATABASE (RosterStation / RosterMember /
+ * RosterProfile — see roster-data.ts). The original roster sheet was only
+ * used once to seed those tables; the engine below never talks to a sheet.
  *
- * Grid layout (col indexes are 0-based, matching the sheet):
+ * The legacy sheet-grid parser (parseStations) is kept for two jobs:
+ * seeding the database from a captured grid and the engine test fixtures.
+ *
+ * Legacy grid layout (col indexes are 0-based, matching the sheet):
  *   Elite Station   → members col 0, profile col 1, CMS col 2, station col 3
  *   Next-Up Station → members col 5, profile col 6, CMS col 7, station col 8
- * Members live in ONE cell, newline separated, optionally tagged with a
- * persisted shift: "Md. Keramot Ali (Night)\nJubeyar". Profiles carry an
- * optional bracket tag: "zerobyte_ [RDP]".
+ * Members lived in ONE cell, newline separated, optionally tagged with a
+ * pinned shift: "Md. Keramot Ali (Night)\nJubeyar". Those pins are now the
+ * RosterMember.shift column ("" = auto-assign). Profiles carry an optional
+ * bracket tag: "zerobyte_ [RDP]".
  */
 
 export type RosterShift = "Morning" | "Evening" | "Night";
@@ -38,13 +41,18 @@ export function isFemaleName(name: string): boolean {
 }
 
 export interface RawMemberEntry {
+  /** database id (RosterMember.id) — set by the DB loader, absent in grid parsing */
+  id?: string;
   name: string;
+  /** pinned shift (originally the sheet pin "Name (Night)", now RosterMember.shift) */
   persistedShift: RosterShift | null;
-  /** shift pinned from the dashboard by an admin (RosterShiftOverride) — beats the sheet pin */
+  /** shift pinned from the dashboard by an admin (RosterShiftOverride) — beats the pinned shift */
   adminShift?: RosterShift;
 }
 
 export interface RawProfileEntry {
+  /** database id (RosterProfile.id) — set by the DB loader, absent in grid parsing */
+  id?: string;
   profile: string;
   tag: string;
 }
@@ -103,12 +111,14 @@ export function applyShiftOverrides(
   });
 }
 
-/** One station as stored on the sheet — no computed fields yet. */
+/** One station as stored in the database — no computed fields yet. */
 export interface ParsedStation {
   id: string;
   group: string;
   stationName: string;
+  /** sort position within the group (was the sheet row index) */
   rowIndex: number;
+  /** kept for interface compatibility; same as rowIndex since the DB source */
   lastRowIndex: number;
   members: RawMemberEntry[];
   profiles: RosterProfile[];
@@ -116,12 +126,14 @@ export interface ParsedStation {
 
 /** Station after shift assignment — what the UI renders. */
 export interface RosterMember {
+  /** database id (RosterMember.id) — used by the manage API */
+  id?: string;
   name: string;
   key: string;
   isFemale: boolean;
   shift: RosterShift;
   persistedShift: RosterShift | null;
-  /** set when a dashboard admin assigned this shift (survives sheet re-syncs) */
+  /** set when a dashboard admin assigned this shift (survives roster edits) */
   adminShift?: RosterShift | null;
 }
 
@@ -147,8 +159,9 @@ export interface RosterStats {
 export interface RosterApiResponse {
   ok: boolean;
   syncedAt: string;
-  /** "sheet" = live fetch, "memory" = last good payload in this instance, "snapshot" = bundled copy */
-  source: "sheet" | "memory" | "snapshot";
+  /** "database" — the roster lives in RosterStation/RosterMember/RosterProfile */
+  source: "database";
+  /** always false for the DB source; kept so the UI contract stays stable */
   stale: boolean;
   error?: string;
   /** server-confirmed admin state — drives the shift-assign controls */
@@ -302,7 +315,7 @@ export function computeRoster(stations: ParsedStation[]): RosterStation[] {
     );
     let femaleIdx = 0;
     let maleIdx = 0;
-    const assignedMembers: RosterMember[] = st.members.map(({ name, persistedShift, adminShift }) => {
+    const assignedMembers: RosterMember[] = st.members.map(({ id, name, persistedShift, adminShift }) => {
       const key = `${st.id}::${name}`;
       const isFemale = isFemaleName(name);
       let shift = adminShift ?? persistedShift;
@@ -318,7 +331,7 @@ export function computeRoster(stations: ParsedStation[]): RosterStation[] {
         }
         usedShifts.add(shift);
       }
-      return { name, key, isFemale, shift, persistedShift, adminShift: adminShift ?? null };
+      return { id, name, key, isFemale, shift, persistedShift, adminShift: adminShift ?? null };
     });
 
     const coveredShifts = new Set(assignedMembers.map((m) => m.shift));
@@ -367,7 +380,24 @@ export function computeStats(stations: RosterStation[]): RosterStats {
 }
 
 /**
- * Parse a raw grid payload into the full UI-ready station list.
+ * Compute the full UI-ready roster from already-parsed stations (the DB
+ * loader path). `overrides` are admin-assigned shifts from the dashboard DB —
+ * pinned before auto-assignment so the 3/3 rule recomputes around them.
+ */
+export function buildRosterFromParsed(
+  parsed: ParsedStation[],
+  overrides: ShiftOverride[] = []
+): {
+  stations: RosterStation[];
+  stats: RosterStats;
+} {
+  const stations = computeRoster(applyShiftOverrides(parsed, overrides));
+  return { stations, stats: computeStats(stations) };
+}
+
+/**
+ * Parse a raw grid payload into the full UI-ready station list (seeding /
+ * test path — the live API reads from the database instead).
  * `overrides` are admin-assigned shifts from the dashboard DB — pinned
  * before auto-assignment so the 3/3 rule recomputes around them.
  */
