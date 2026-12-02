@@ -25,7 +25,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db, ensureSchema } from "@/lib/db";
 import { isAdmin } from "@/lib/admin-auth";
 import { ALL_SHIFTS, type RosterShift, shiftHoldersMap } from "@/lib/roster";
-import { getComputedRoster } from "@/lib/roster-data";
+import { getComputedRoster, invalidateRosterCache } from "@/lib/roster-data";
 
 export const dynamic = "force-dynamic";
 
@@ -77,8 +77,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
 
     // R2 — validate against the live roster (database + existing overrides),
-    // the same pipeline the UI renders, before writing anything.
-    const { stations } = await getComputedRoster();
+    // the same pipeline the UI renders, before writing anything. Read FRESH
+    // (cache bypass) so a swap can never be simulated against stale shifts.
+    const { stations } = await getComputedRoster({ fresh: true });
     const station = stations.find((st) => `${st.group}::${st.stationName}` === stationKey);
     if (!station) {
       return NextResponse.json(
@@ -110,6 +111,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         create: { stationKey, memberName, shift },
         update: { shift },
       });
+      invalidateRosterCache();
       return NextResponse.json({ ok: true, override, swap: null });
     }
 
@@ -180,6 +182,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         update: { shift: memberOldShift },
       }),
     ]);
+    invalidateRosterCache();
     return NextResponse.json({
       ok: true,
       override,
@@ -206,6 +209,7 @@ export async function DELETE(req: NextRequest): Promise<NextResponse> {
     }
     await ensureSchema();
     await db.rosterShiftOverride.deleteMany({ where: { stationKey, memberName } });
+    invalidateRosterCache();
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("DELETE /api/roster/shift failed:", e);

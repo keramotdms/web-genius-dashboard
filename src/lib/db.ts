@@ -39,7 +39,9 @@ const globalForPrisma = globalThis as unknown as {
 export const db =
   globalForPrisma.prisma ??
   new PrismaClient({
-    log: ['query'],
+    // full query logging is a dev-debugging aid; in production it only adds
+    // per-query overhead (and log noise) to every request
+    log: process.env.NODE_ENV === 'production' ? ['error'] : ['query'],
     datasourceUrl: resolveDatabaseUrl(),
   })
 
@@ -109,10 +111,34 @@ async function migrateLegacySiteCategories(): Promise<void> {
  * Called by API routes before the first query so a freshly deployed
  * database (e.g. a new Neon project on Vercel) works with zero manual
  * migration steps. Safe to call on every request — it runs once per process.
+ *
+ * COLD-START NOTE: this block is ~35 sequential DDL round trips plus a
+ * legacy-row migration scan. On serverless every new instance used to pay
+ * that on its first request (multi-second roster loads). The bootstrap
+ * marker below lets a booting instance verify the schema with ONE tiny
+ * query and skip the whole block.
  */
+/**
+ * Bump whenever the DDL or the legacy migration below changes — instances
+ * skip the block while the stored marker matches this string, so a forgotten
+ * bump means new schema statements never run.
+ */
+const BOOTSTRAP_VERSION = 'bootstrap-2026-12-03'
+
 export function ensureSchema(): Promise<void> {
   if (!globalForPrisma.schemaReady) {
     globalForPrisma.schemaReady = (async () => {
+      // fast path: one tiny query against the marker. If it matches, the
+      // schema (and the legacy migration) is already in its current shape —
+      // skip the entire DDL block. Missing table/version → full bootstrap.
+      try {
+        const rows = await db.$queryRawUnsafe<Array<{ value: string }>>(
+          `SELECT "value" FROM "RosterMeta" WHERE "key" = 'schema:bootstrap'`,
+        )
+        if (rows?.[0]?.value === BOOTSTRAP_VERSION) return
+      } catch {
+        /* RosterMeta doesn't exist yet — run the full bootstrap below */
+      }
       await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "CustomSite" (
         "id" TEXT PRIMARY KEY,
         "url" TEXT NOT NULL UNIQUE,
@@ -275,6 +301,14 @@ export function ensureSchema(): Promise<void> {
         "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
       )`)
       await migrateLegacySiteCategories()
+      // remember the done-state so every future instance cold-boot verifies
+      // the schema with the single marker query above instead of re-running
+      // the whole DDL block
+      await db.$executeRawUnsafe(
+        `INSERT INTO "RosterMeta" ("key", "value") VALUES ('schema:bootstrap', $1)
+         ON CONFLICT ("key") DO UPDATE SET "value" = $1`,
+        BOOTSTRAP_VERSION,
+      )
     })().catch((e) => {
       // allow a retry on the next request if bootstrap failed
       globalForPrisma.schemaReady = undefined

@@ -24,6 +24,7 @@ import {
   addStationMember,
   addStationProfile,
   deleteRosterStation,
+  invalidateRosterCache,
   removeStationMember,
   removeStationProfile,
   renameStationMember,
@@ -76,6 +77,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         return NextResponse.json({ ok: false, error: `Unknown action: ${action}` }, { status: 400 });
     }
 
+    // the read model is cached — drop it so the next GET rebuilds with this
+    // change included
+    invalidateRosterCache();
     return NextResponse.json({ ok: true });
   } catch (e) {
     if (e instanceof RosterManageError) {

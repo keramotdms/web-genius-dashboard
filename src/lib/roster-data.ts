@@ -4,14 +4,19 @@
  * POST /api/roster/manage (admin CRUD).
  *
  * SOURCE OF TRUTH: the dashboard database (RosterStation → RosterMember +
- * RosterProfile). The roster sheet is NOT consulted at read time anymore.
- * On the very first read the tables are seeded ONCE — live sheet best-effort,
- * bundled snapshot fallback — and a RosterMeta marker guarantees the seed
- * never runs twice (so admin edits can never be silently overwritten).
+ * RosterProfile). The roster sheet is gone completely — nothing in this
+ * module ever fetches it. A brand-new database is seeded ONCE from the
+ * bundled snapshot (src/lib/roster-snapshot.json) and a RosterMeta marker
+ * guarantees the seed never runs twice (so admin edits can never be
+ * silently overwritten).
  *
  * The old sheet pins ("Name (Night)") became RosterMember.shift; admin-
  * assigned shifts (RosterShiftOverride) are merged on top of every read, so
  * rule checks see exactly what the UI renders.
+ *
+ * READ PATH SPEED: the computed roster is cached in-process for 30s so tab
+ * switches don't wait on the database; every write path calls
+ * invalidateRosterCache() and rule validation reads fresh.
  */
 import {
   ALL_SHIFTS,
@@ -25,10 +30,6 @@ import {
 import { db, ensureSchema } from "@/lib/db";
 import snapshotFile from "@/lib/roster-snapshot.json";
 
-/** The published roster sheet — used ONLY for the one-time DB seed. */
-const PUB_URL =
-  "https://docs.google.com/spreadsheets/d/e/2PACX-1vQNrV-Gmrp3yCV8PPtI13BLY0P3748ce_dGz_BI0LEWZPYIXGdBFs73-FYI2HiuaoGLxjDlU7jBj0wb/pubhtml?gid=1791838047&single=true";
-
 const SEED_KEY = "roster:seeded";
 
 export interface RosterSource {
@@ -38,42 +39,8 @@ export interface RosterSource {
 }
 
 /* ------------------------------------------------------------------ */
-/* One-time seed: live sheet (best effort) → bundled snapshot          */
+/* One-time seed: bundled snapshot (the sheet is never fetched)         */
 /* ------------------------------------------------------------------ */
-
-/** The published HTML embeds the grid JSON base64-encoded inside quotes. */
-function extractGrid(html: string): GridPayload | null {
-  const blobRe = /"([A-Za-z0-9+/=]{500,})"/g;
-  let m: RegExpExecArray | null;
-  while ((m = blobRe.exec(html)) !== null) {
-    try {
-      const decoded = Buffer.from(m[1], "base64").toString("utf8");
-      if (!decoded.includes('"index_"')) continue;
-      const parsed = JSON.parse(decoded) as GridPayload;
-      if (Array.isArray(parsed) && Array.isArray(parsed[0]?.data) && parsed[0].data.length > 0) {
-        return parsed;
-      }
-    } catch {
-      /* blob is not the grid payload — keep scanning */
-    }
-  }
-  return null;
-}
-
-async function fetchLiveGrid(): Promise<GridPayload | null> {
-  try {
-    const res = await fetch(PUB_URL, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(10000),
-      headers: { "User-Agent": "Mozilla/5.0 (compatible; WebGeniusDashboard/1.0)" },
-    });
-    if (!res.ok) return null;
-    const html = await res.text();
-    return extractGrid(html);
-  } catch {
-    return null;
-  }
-}
 
 /** Insert parsed stations (grid → parseStations output) into the DB. */
 async function writeParsedToDb(parsed: ParsedStation[], seedSource: string): Promise<void> {
@@ -152,19 +119,16 @@ async function seedRosterOnce(): Promise<void> {
     });
     return;
   }
-  // freshest known roster first (the sheet the team kept updating); the
-  // bundled snapshot is the offline fallback. A live fetch that succeeds but
-  // parses to nothing (restructured sheet) still falls back to the snapshot.
-  // After this one-time import the sheet is never read again — the database
-  // is the roster.
-  let parsed = parseStations(await fetchLiveGrid());
-  let seedSource = "live-sheet";
+  // THE SHEET IS GONE — the bundled snapshot is the only seed source, used
+  // once for a brand-new database. A database that already carries roster
+  // data (marker missing but stations present) is marked seeded without
+  // writing anything, so admin-managed rows are never overwritten.
+  const parsed = parseStations(
+    (snapshotFile as { grid?: GridPayload; capturedAt?: string }).grid ?? null
+  );
+  const seedSource = "snapshot";
   if (!parsed.length) {
-    parsed = parseStations((snapshotFile as { grid?: GridPayload; capturedAt?: string }).grid ?? null);
-    seedSource = "snapshot";
-  }
-  if (!parsed.length) {
-    throw new Error("roster seed failed: no live sheet and no usable snapshot");
+    throw new Error("roster seed failed: bundled snapshot unusable");
   }
   await writeParsedToDb(parsed, seedSource);
   console.log(`roster seeded from ${seedSource}: ${parsed.length} stations`);
@@ -232,9 +196,10 @@ async function loadRosterStations(): Promise<{ parsed: ParsedStation[]; syncedAt
 }
 
 /**
- * The fully computed roster (overrides merged in) from the database.
+ * The fully computed roster (overrides merged in), straight from the
+ * database. Used as the cache-miss path of getComputedRoster.
  */
-export async function getComputedRoster(): Promise<{
+async function loadComputedRoster(): Promise<{
   stations: ReturnType<typeof buildRosterFromParsed>["stations"];
   stats: ReturnType<typeof buildRosterFromParsed>["stats"];
   overrides: ShiftOverride[];
@@ -245,6 +210,39 @@ export async function getComputedRoster(): Promise<{
   const overrides = await loadShiftOverrides();
   const { stations, stats } = buildRosterFromParsed(parsed, overrides);
   return { stations, stats, overrides, source: { source: "database", syncedAt } };
+}
+
+/* ------------------------------------------------------------------ */
+/* Read cache — 30s, per process, dropped by every write               */
+/* ------------------------------------------------------------------ */
+
+type ComputedRoster = Awaited<ReturnType<typeof loadComputedRoster>>;
+
+const ROSTER_CACHE_TTL_MS = 30_000;
+let rosterCache: { data: ComputedRoster; at: number } | null = null;
+
+/** Drop the cached computed roster — called after every roster write. */
+export function invalidateRosterCache(): void {
+  rosterCache = null;
+}
+
+/**
+ * The fully computed roster (overrides merged in) from the database.
+ *
+ * Served from a short in-process cache so opening the roster tab never
+ * waits on several sequential DB round trips. `fresh: true` skips the
+ * cache — rule validation (shift assignment) uses it so a duty swap can
+ * never be simulated against stale data. Every write path also calls
+ * invalidateRosterCache(), so a cache is never older than the last write
+ * this process performed.
+ */
+export async function getComputedRoster(opts?: { fresh?: boolean }): Promise<ComputedRoster> {
+  if (!opts?.fresh && rosterCache && Date.now() - rosterCache.at < ROSTER_CACHE_TTL_MS) {
+    return rosterCache.data;
+  }
+  const data = await loadComputedRoster();
+  rosterCache = { data, at: Date.now() };
+  return data;
 }
 
 /* ------------------------------------------------------------------ */

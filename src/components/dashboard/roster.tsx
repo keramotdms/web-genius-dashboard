@@ -68,6 +68,15 @@ import {
 } from "lucide-react";
 
 /* ---------------------------------------------------------------- */
+/* session cache — the last roster payload survives tab switches, so */
+/* re-opening the tab renders INSTANTLY from cache and refreshes in  */
+/* the background (the skeleton only ever shows on the first visit). */
+/* Per-browser only: each visitor caches their own server response.  */
+/* ---------------------------------------------------------------- */
+type RosterPayload = RosterApiResponse & { profilesVisible?: boolean };
+let sessionPayload: RosterPayload | null = null;
+
+/* ---------------------------------------------------------------- */
 /* shift styling — tonal tints that read on both dashboard themes   */
 /* ---------------------------------------------------------------- */
 
@@ -708,8 +717,10 @@ type GroupFilter = "ALL" | "Elite Station" | "Next-Up Station";
 type ShiftFilter = "ALL" | RosterShift;
 
 export default function Roster() {
-  const [payload, setPayload] = useState<RosterApiResponse & { profilesVisible?: boolean } | null>(null);
-  const [loading, setLoading] = useState(true);
+  // seed from the session cache so a tab switch paints the previous payload
+  // immediately — the fetch below then silently refreshes it
+  const [payload, setPayload] = useState<RosterPayload | null>(() => sessionPayload);
+  const [loading, setLoading] = useState(!sessionPayload);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
 
@@ -730,12 +741,15 @@ export default function Roster() {
   const refreshAdmin = useAdmin((s) => s.refresh);
 
   const load = useCallback(async (refresh = false) => {
-    if (refresh) setRefreshing(true);
+    // with a cached payload this behaves like a background refresh — the UI
+    // keeps showing the roster while the fetch runs, nothing blocks
+    if (refresh || sessionPayload) setRefreshing(true);
     else setLoading(true);
     try {
       const res = await fetch("/api/roster", { cache: "no-store" });
-      const json = (await res.json()) as RosterApiResponse & { profilesVisible?: boolean };
+      const json = (await res.json()) as RosterPayload;
       if (!json.ok) throw new Error(json.error ?? "Roster sync failed");
+      sessionPayload = json;
       setPayload(json);
       setError("");
     } catch (e) {
