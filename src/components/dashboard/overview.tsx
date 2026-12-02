@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "@/hooks/use-toast";
 import type { DashboardData } from "@/lib/types";
 import { useTheme } from "@/hooks/use-theme";
-import { getChartUI, money, pct, shortDate } from "@/components/dashboard/shared";
+import { getChartColors, getChartUI, money, pct, shortDate } from "@/components/dashboard/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,6 +19,8 @@ import {
   ComposedChart,
   LabelList,
   Legend,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -74,6 +76,11 @@ export default function Overview({ data }: Props) {
   const serviceData = Object.entries(k.byService)
     .sort((a, b) => b[1] - a[1])
     .map(([name, value]) => ({ name, value: Math.round(value * 10) / 10 }));
+
+  // donut centre total + slice palette — amber (the accent) leads, so the
+  // biggest revenue slice is always the leader colour
+  const platformTotal = Math.round(serviceData.reduce((s, d) => s + d.value, 0) * 10) / 10;
+  const pieColors = getChartColors(theme);
 
   const sourceData = Object.entries(k.bySource)
     .sort((a, b) => b[1] - a[1])
@@ -342,45 +349,63 @@ export default function Overview({ data }: Props) {
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Revenue by Platform</CardTitle>
-            <CardDescription>CMS platforms only — ranked by revenue, the leader carries the accent</CardDescription>
+            <CardDescription>
+              CMS platforms only — each slice is a platform&apos;s share of CMS revenue, the leader carries the accent
+            </CardDescription>
           </CardHeader>
           <CardContent className="h-72">
             {serviceData.length ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={serviceData}
-                  layout="vertical"
-                  margin={{ top: 0, right: 56, left: 12, bottom: 0 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} horizontal={false} />
-                  <XAxis type="number" tick={{ fontSize: 11, fill: chart.tick }} axisLine={false} tickLine={false} />
-                  <YAxis
-                    dataKey="name"
-                    type="category"
-                    width={96}
-                    tick={{ fontSize: 11, fill: chart.tickStrong }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <Tooltip
-                    cursor={{ fill: chart.cursor }}
-                    formatter={(v: number) => money(v)}
-                    contentStyle={chart.tooltip}
-                    labelStyle={{ color: chart.tickStrong }}
-                  />
-                  <Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={18}>
-                    {serviceData.map((_, i) => (
-                      <Cell key={i} fill={i === 0 ? chart.sales : chart.barRest} />
-                    ))}
-                    <LabelList
-                      dataKey="value"
-                      position="right"
-                      formatter={(v: number) => money(v)}
-                      style={{ fill: chart.tick, fontSize: 11, fontFamily: "var(--font-geist-mono)" }}
-                    />
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
+              <div className="flex h-full flex-col">
+                <div className="relative min-h-0 flex-1">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={serviceData}
+                        dataKey="value"
+                        nameKey="name"
+                        innerRadius="62%"
+                        outerRadius="90%"
+                        paddingAngle={2}
+                        startAngle={90}
+                        endAngle={-270}
+                      >
+                        {serviceData.map((entry, i) => (
+                          <Cell key={entry.name} fill={pieColors[i % pieColors.length]} />
+                        ))}
+                      </Pie>
+                      <Tooltip
+                        formatter={(v: number) => money(v)}
+                        contentStyle={chart.tooltip}
+                        labelStyle={{ color: chart.tickStrong }}
+                      />
+                    </PieChart>
+                  </ResponsiveContainer>
+                  {/* donut centre — the month&apos;s CMS revenue total */}
+                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                    <p className="text-[11px] uppercase tracking-widest text-muted-foreground">Total</p>
+                    <p className="font-mono text-xl font-semibold tabular-nums text-foreground">
+                      {money(platformTotal)}
+                    </p>
+                  </div>
+                </div>
+                {/* slice legend — one quiet row per platform: colour, name, value, share */}
+                <ul className="space-y-1">
+                  {serviceData.map((d, i) => (
+                    <li key={d.name} className="flex items-center gap-2 text-xs">
+                      <span
+                        aria-hidden="true"
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: pieColors[i % pieColors.length] }}
+                      />
+                      <span className="text-muted-foreground">{d.name}</span>
+                      <span className="ml-auto font-mono tabular-nums text-foreground">{money(d.value)}</span>
+                      <span className="w-9 text-right font-mono tabular-nums text-muted-foreground">
+                        {platformTotal ? `${Math.round((d.value / platformTotal) * 100)}%` : "0%"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
                 <TrendingUp className="h-6 w-6 text-foreground/20" aria-hidden="true" />
