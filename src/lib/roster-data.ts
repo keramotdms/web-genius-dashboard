@@ -213,7 +213,7 @@ async function loadComputedRoster(): Promise<{
 }
 
 /* ------------------------------------------------------------------ */
-/* Read cache — 30s, per process, dropped by every write               */
+/* Read cache — 30s per process + a DB copy for cold serverless boots   */
 /* ------------------------------------------------------------------ */
 
 type ComputedRoster = Awaited<ReturnType<typeof loadComputedRoster>>;
@@ -221,27 +221,83 @@ type ComputedRoster = Awaited<ReturnType<typeof loadComputedRoster>>;
 const ROSTER_CACHE_TTL_MS = 30_000;
 let rosterCache: { data: ComputedRoster; at: number } | null = null;
 
+/* Cold instances (Vercel freezes a lambda after ~a minute idle) used to pay
+ * every roster query again. The computed roster is mirrored into RosterMeta
+ * and restored with ONE tiny query; every write drops both cache layers via
+ * invalidateRosterCache(), and a missed invalidation self-heals after
+ * ROSTER_DB_CACHE_MAX_AGE. The copy holds full stations (incl. profiles) but
+ * never leaves the server — applyProfilePrivacy still runs per request. */
+const ROSTER_DB_CACHE_KEY = "roster-cache:computed";
+const ROSTER_DB_CACHE_SCHEMA = 1;
+const ROSTER_DB_CACHE_MAX_AGE_MS = 10 * 60 * 1000;
+
+async function readRosterDbCache(): Promise<ComputedRoster | null> {
+  try {
+    await ensureSchema();
+    const rows = await db.$queryRawUnsafe<Array<{ value: string }>>(
+      `SELECT "value" FROM "RosterMeta" WHERE "key" = $1`,
+      ROSTER_DB_CACHE_KEY,
+    );
+    const raw = rows?.[0]?.value;
+    if (!raw) return null;
+    const j = JSON.parse(raw) as { schema?: number; at?: number; data?: ComputedRoster };
+    if (j.schema !== ROSTER_DB_CACHE_SCHEMA || !j.at || Date.now() - j.at >= ROSTER_DB_CACHE_MAX_AGE_MS) return null;
+    return j.data ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeRosterDbCache(data: ComputedRoster): Promise<void> {
+  try {
+    await ensureSchema();
+    const json = JSON.stringify({ schema: ROSTER_DB_CACHE_SCHEMA, at: Date.now(), data });
+    await db.$executeRawUnsafe(
+      `INSERT INTO "RosterMeta" ("key", "value") VALUES ($1, $2)
+       ON CONFLICT ("key") DO UPDATE SET "value" = $2`,
+      ROSTER_DB_CACHE_KEY,
+      json,
+    );
+  } catch {
+    /* best-effort — the next read reloads from the tables */
+  }
+}
+
 /** Drop the cached computed roster — called after every roster write. */
 export function invalidateRosterCache(): void {
   rosterCache = null;
+  // also drop the DB copy so OTHER instances (cold boots) never serve a
+  // roster older than this write — best-effort, self-heals after 10 min
+  void db
+    .$executeRawUnsafe(`DELETE FROM "RosterMeta" WHERE "key" = $1`, ROSTER_DB_CACHE_KEY)
+    .catch(() => {});
 }
 
 /**
  * The fully computed roster (overrides merged in) from the database.
  *
- * Served from a short in-process cache so opening the roster tab never
- * waits on several sequential DB round trips. `fresh: true` skips the
- * cache — rule validation (shift assignment) uses it so a duty swap can
- * never be simulated against stale data. Every write path also calls
- * invalidateRosterCache(), so a cache is never older than the last write
- * this process performed.
+ * Served from a short in-process cache, then from the DB payload copy, so
+ * opening the roster tab never waits on several sequential DB round trips —
+ * on a cold serverless instance that used to be multiple seconds.
+ * `fresh: true` skips both caches — rule validation (shift assignment) uses
+ * it so a duty swap can never be simulated against stale data. Every write
+ * path also calls invalidateRosterCache(), so a cache is never older than
+ * the last write.
  */
 export async function getComputedRoster(opts?: { fresh?: boolean }): Promise<ComputedRoster> {
   if (!opts?.fresh && rosterCache && Date.now() - rosterCache.at < ROSTER_CACHE_TTL_MS) {
     return rosterCache.data;
   }
+  if (!opts?.fresh) {
+    const cached = await readRosterDbCache();
+    if (cached) {
+      rosterCache = { data: cached, at: Date.now() };
+      return cached;
+    }
+  }
   const data = await loadComputedRoster();
   rosterCache = { data, at: Date.now() };
+  void writeRosterDbCache(data);
   return data;
 }
 
