@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { DashboardData, MemberPerf, MonthDetail, MonthSummary } from "@/lib/types";
 import type { MemberChangeRow } from "@/lib/member-list";
-import { CMS_SALES_TEAM, isCmsSalesMember, normKey } from "@/lib/cms-team";
+import { CMS_SALES_TEAM, normKey } from "@/lib/cms-team";
 import { useTheme } from "@/hooks/use-theme";
 import { getChartColors, getChartUI, money, pct } from "@/components/dashboard/shared";
 import { Badge } from "@/components/ui/badge";
@@ -58,6 +58,20 @@ type SortKey =
   | "convRatio"
   | "queryRevenue";
 type TeamFilter = "all" | "cms";
+
+/** one stored dashboard target override (GET /api/admin/targets) */
+interface TargetRow {
+  name: string;
+  nameKey: string;
+  target: number;
+  monthKey: string;
+}
+
+/** one CMS Sales Team row (GET /api/admin/cms-team) */
+interface CmsTeamRow {
+  name: string;
+  nameKey: string;
+}
 
 function TeamChip({
   active,
@@ -117,13 +131,6 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
     }
   };
 
-  const toggleManage = () => {
-    const next = !manageOpen;
-    setManageOpen(next);
-    setManageError("");
-    if (next && !changes) void loadChanges();
-  };
-
   const memberAction = async (body: Record<string, unknown>, busyKey: string) => {
     setBusy(busyKey);
     setManageError("");
@@ -160,6 +167,152 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
       setBusy("");
     }
   };
+
+  // ── admin: dashboard-set member targets (override the sheet's targets) ──
+  const [targets, setTargets] = useState<TargetRow[] | null>(null);
+  const [tName, setTName] = useState("");
+  const [tAmount, setTAmount] = useState("");
+  const [bulkText, setBulkText] = useState("");
+  // ── admin: CMS Sales Team roster (DB-backed, live for everyone) ──
+  const [cmsTeamRows, setCmsTeamRows] = useState<CmsTeamRow[] | null>(null);
+  const [teamName, setTeamName] = useState("");
+  const [addToCms, setAddToCms] = useState(true);
+
+  const loadTargets = async () => {
+    try {
+      const res = await fetch("/api/admin/targets", { cache: "no-store" });
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error || "Failed to load targets");
+      setTargets(json.targets as TargetRow[]);
+    } catch (e) {
+      setManageError(e instanceof Error ? e.message : "Failed to load targets");
+    }
+  };
+
+  const loadCmsTeamRows = async () => {
+    try {
+      const res = await fetch("/api/admin/cms-team", { cache: "no-store" });
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error || "Failed to load the team");
+      setCmsTeamRows(json.team as CmsTeamRow[]);
+    } catch (e) {
+      setManageError(e instanceof Error ? e.message : "Failed to load the team");
+    }
+  };
+
+  const toggleManage = () => {
+    const next = !manageOpen;
+    setManageOpen(next);
+    setManageError("");
+    if (next) {
+      if (!changes) void loadChanges();
+      if (!targets) void loadTargets();
+      if (!cmsTeamRows) void loadCmsTeamRows();
+    }
+  };
+
+  /** save one or many targets, then refresh the lists + the whole dashboard */
+  const saveTargets = async (items: Array<{ name: string; target: number }>, busyKey: string) => {
+    setBusy(busyKey);
+    setManageError("");
+    try {
+      const res = await fetch("/api/admin/targets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items, monthKey: data.monthKey }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error || "Failed to save targets");
+      setTName("");
+      setTAmount("");
+      setBulkText("");
+      await loadTargets();
+      await reload?.();
+    } catch (e) {
+      setManageError(e instanceof Error ? e.message : "Failed to save targets");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  /** clear an override — the member falls back to the sheet's target */
+  const clearTarget = async (nameKey: string, busyKey: string) => {
+    setBusy(busyKey);
+    setManageError("");
+    try {
+      const res = await fetch(`/api/admin/targets?nameKey=${encodeURIComponent(nameKey)}`, { method: "DELETE" });
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error || "Failed to clear");
+      await loadTargets();
+      await reload?.();
+    } catch (e) {
+      setManageError(e instanceof Error ? e.message : "Failed to clear");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  /** add/remove on the CMS Sales Team, then refresh everything */
+  const teamAction = async (action: "add" | "remove", name: string, busyKey: string) => {
+    setBusy(busyKey);
+    setManageError("");
+    try {
+      const res = await fetch("/api/admin/cms-team", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, name }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error || "Failed to update the team");
+      setTeamName("");
+      await loadCmsTeamRows();
+      if (action === "add") await loadChanges();
+      await reload?.();
+    } catch (e) {
+      setManageError(e instanceof Error ? e.message : "Failed to update the team");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  /** add member + (optionally) straight onto the CMS Sales Team */
+  const submitAddMember = async () => {
+    const name = newName.trim();
+    if (!name || busy) return;
+    await memberAction({ action: "add", name }, "add");
+    if (addToCms) await teamAction("add", name, "add-team");
+  };
+
+  /**
+   * Bulk-paste parser for the manager's target lists — one member per line,
+   * columns split by tab / comma / 2+ spaces. The FIRST numeric column is the
+   * target; anything after it (the manager's Achieved snapshot) is ignored —
+   * achievement is always computed live from the orders.
+   */
+  const bulkRows = useMemo(() => {
+    const isNum = (t: string) => /^\$?[\d][\d,.]*$/.test(t);
+    const byKey = new Map<string, { name: string; target: number }>();
+    for (const raw of bulkText.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      // merge thousand-separator commas first ("$4,000" → "$4000") so the
+      // comma column-split below can't tear a number in two
+      const clean = line.replace(/(\d),(\d{3})\b/g, "$1$2");
+      // tabs / commas / 2+ spaces first (clean column pastes); fall back to
+      // single spaces so a plain "Name 4,000 80" line parses too
+      let tokens = clean.split(/\t+|,| {2,}/).map((t) => t.trim()).filter(Boolean);
+      if (tokens.length < 2 || tokens.findIndex(isNum) <= 0) {
+        tokens = clean.split(/\s+/).map((t) => t.trim()).filter(Boolean);
+      }
+      const idx = tokens.findIndex(isNum);
+      if (idx <= 0) continue; // no name before the number, or no number at all
+      const name = tokens.slice(0, idx).join(" ").replace(/\s+/g, " ");
+      const target = parseFloat(tokens[idx].replace(/[$,]/g, ""));
+      if (!name || !Number.isFinite(target) || target <= 0) continue;
+      byKey.set(normKey(name), { name, target: Math.round(target * 100) / 100 });
+    }
+    return [...byKey.values()];
+  }, [bulkText]);
 
   const addedByAdmin = (changes ?? []).filter((c) => c.kind === "added");
   const removedByAdmin = (changes ?? []).filter((c) => c.kind === "removed");
@@ -216,12 +369,22 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
     };
   }, [selMonth]);
 
+  // CMS Sales Team — the admin-managed roster from the payload (fresh on every
+  // /api/data request, so a manage-panel add shows up within seconds); the
+  // built-in list is the fallback for payloads that predate the feature.
+  const cmsTeamList = useMemo(
+    () => (data.cmsTeam && data.cmsTeam.length > 0 ? data.cmsTeam : CMS_SALES_TEAM),
+    [data.cmsTeam]
+  );
+  const cmsKeys = useMemo(() => new Set(cmsTeamList.map(normKey)), [cmsTeamList]);
+  const isCmsMember = (name: string) => cmsKeys.has(normKey(name));
+
   // CMS roster members that have no rows in the sheet yet — shown as zero rows
   // in the CMS view so the manager still sees the full team list. Members the
   // admin removed (laid off / resigned) are kept out of the placeholders too.
   const cmsPlaceholders = useMemo<MemberPerf[]>(() => {
     const known = new Set(data.members.map((m) => normKey(m.name)));
-    return CMS_SALES_TEAM.filter(
+    return cmsTeamList.filter(
       (listed) => !known.has(normKey(listed)) && !removedKeys.has(normKey(listed))
     ).map((listed) => ({
       name: listed,
@@ -244,11 +407,11 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
       crossSales: 0,
       placeholder: true,
     }));
-  }, [data.members, removedKeys]);
+  }, [data.members, removedKeys, cmsTeamList]);
 
   const visibleMembers = useMemo(
-    () => (teamFilter === "cms" ? [...data.members.filter((m) => isCmsSalesMember(m.name)), ...cmsPlaceholders] : data.members),
-    [data.members, teamFilter, cmsPlaceholders]
+    () => (teamFilter === "cms" ? [...data.members.filter((m) => isCmsMember(m.name)), ...cmsPlaceholders] : data.members),
+    [data.members, teamFilter, cmsPlaceholders, cmsKeys]
   );
 
   // top performer = the best CMS seller (the target is a CMS target)
@@ -285,7 +448,7 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
   );
 
   const withTarget = data.members.filter((m) => m.hasTarget).length;
-  const cmsCount = data.members.filter((m) => isCmsSalesMember(m.name)).length + cmsPlaceholders.length;
+  const cmsCount = data.members.filter((m) => isCmsMember(m.name)).length + cmsPlaceholders.length;
 
   const head: Array<{ key: SortKey | null; label: string; cls?: string }> = [
     { key: null, label: "Member" },
@@ -555,7 +718,7 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
                 className="flex flex-wrap items-center gap-2"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (newName.trim() && !busy) void memberAction({ action: "add", name: newName }, "add");
+                  if (newName.trim() && !busy) void submitAddMember();
                 }}
               >
                 <Input
@@ -568,8 +731,18 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
                 />
                 <Button type="submit" size="sm" className="h-9 gap-1.5" disabled={!newName.trim() || !!busy}>
                   <UserPlus className="h-4 w-4" aria-hidden="true" />
-                  {busy === "add" ? "Adding…" : "Add member"}
+                  {busy === "add" || busy === "add-team" ? "Adding…" : "Add member"}
                 </Button>
+                <label className="flex w-full items-center gap-2 text-xs text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={addToCms}
+                    onChange={(e) => setAddToCms(e.target.checked)}
+                    className="h-4 w-4 rounded border-border accent-primary"
+                    aria-label="Also add to the CMS Sales Team"
+                  />
+                  also add to the CMS Sales Team (shows up on every dashboard within seconds)
+                </label>
                 <p className="w-full text-[11px] text-muted-foreground">
                   Added members show up instantly — zero row until the sheet has data for the name, then their real
                   target &amp; sales appear automatically.
@@ -629,6 +802,163 @@ export default function Members({ data, reload }: { data: DashboardData; reload?
                   )}
                 </div>
               )}
+
+              {/* ── targets: dashboard-set, override the sheet ── */}
+              <div className="space-y-2 border-t border-border/60 pt-3">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <Target className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  Targets — {data.monthLabel}
+                </p>
+                <form
+                  className="flex flex-wrap items-center gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const amt = parseFloat(tAmount.replace(/[$,]/g, ""));
+                    if (tName.trim() && Number.isFinite(amt) && amt > 0 && !busy) {
+                      void saveTargets([{ name: tName, target: Math.round(amt * 100) / 100 }], "target-1");
+                    }
+                  }}
+                >
+                  <Input
+                    value={tName}
+                    onChange={(e) => setTName(e.target.value)}
+                    list="member-name-options"
+                    placeholder="Member name"
+                    aria-label="Member name for the target"
+                    maxLength={80}
+                    className="h-9 w-full sm:w-56"
+                  />
+                  <Input
+                    value={tAmount}
+                    onChange={(e) => setTAmount(e.target.value)}
+                    inputMode="decimal"
+                    placeholder="Target $ — e.g. 4,000"
+                    aria-label="Target amount"
+                    className="h-9 w-36"
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    className="h-9"
+                    disabled={!tName.trim() || !tAmount.trim() || !!busy}
+                  >
+                    {busy === "target-1" ? "Saving…" : "Save target"}
+                  </Button>
+                </form>
+
+                <form
+                  className="space-y-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (bulkRows.length > 0 && !busy) void saveTargets(bulkRows, "target-bulk");
+                  }}
+                >
+                  <textarea
+                    value={bulkText}
+                    onChange={(e) => setBulkText(e.target.value)}
+                    rows={4}
+                    aria-label="Paste a target list"
+                    placeholder={`Paste a whole target list — one member per line, e.g.\nMd. Keramot Ali\t$4,000\t$80\n\nThe first number on the line is the target; anything after it (an achieved snapshot) is ignored.`}
+                    className="w-full rounded-md border border-border bg-card px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button type="submit" size="sm" variant="outline" className="h-9" disabled={bulkRows.length === 0 || !!busy}>
+                      {busy === "target-bulk" ? "Applying…" : `Apply ${bulkRows.length || ""} target${bulkRows.length === 1 ? "" : "s"}`.trim()}
+                    </Button>
+                    <span className="text-[11px] text-muted-foreground">
+                      paste straight from your sheet — Name, Target (and achieved) columns all work
+                    </span>
+                  </div>
+                </form>
+
+                {targets && targets.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-muted-foreground">
+                      Dashboard targets ({targets.length}):
+                    </span>
+                    {targets.map((t) => (
+                      <span
+                        key={t.nameKey}
+                        className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 text-xs"
+                      >
+                        {t.name} · <span className="font-semibold">{money(t.target)}</span>
+                        <button
+                          type="button"
+                          aria-label={`Clear the target for ${t.name} (falls back to the sheet)`}
+                          disabled={busy === `clr-${t.nameKey}`}
+                          onClick={() => void clearTarget(t.nameKey, `clr-${t.nameKey}`)}
+                          className="rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <Undo2 className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <p className="text-[11px] text-muted-foreground">
+                  Dashboard targets beat the sheet's targets and the month target becomes their sum — clearing one
+                  (undo icon) falls back to the sheet's number. Achievement always comes live from the orders.
+                </p>
+              </div>
+
+              {/* ── CMS Sales Team roster ── */}
+              <div className="space-y-2 border-t border-border/60 pt-3">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <UsersRound className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  CMS Sales Team ({cmsTeamRows?.length ?? cmsTeamList.length})
+                </p>
+                <form
+                  className="flex flex-wrap items-center gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (teamName.trim() && !busy) void teamAction("add", teamName, "team-add");
+                  }}
+                >
+                  <Input
+                    value={teamName}
+                    onChange={(e) => setTeamName(e.target.value)}
+                    list="member-name-options"
+                    placeholder="Add to CMS Sales Team — name"
+                    aria-label="Name to add to the CMS Sales Team"
+                    maxLength={80}
+                    className="h-9 w-full sm:w-64"
+                  />
+                  <Button type="submit" size="sm" variant="outline" className="h-9" disabled={!teamName.trim() || !!busy}>
+                    <UserPlus className="h-4 w-4" aria-hidden="true" />
+                    {busy === "team-add" ? "Adding…" : "Add to team"}
+                  </Button>
+                </form>
+                <div className="flex flex-wrap items-center gap-2">
+                  {(cmsTeamRows ?? cmsTeamList.map((name) => ({ name, nameKey: normKey(name) }))).map((m) => (
+                    <span
+                      key={m.nameKey}
+                      className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 text-xs"
+                    >
+                      {m.name}
+                      <button
+                        type="button"
+                        aria-label={`Take ${m.name} off the CMS Sales Team`}
+                        disabled={busy === `team-${m.nameKey}`}
+                        onClick={() => void teamAction("remove", m.name, `team-${m.nameKey}`)}
+                        className="rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <Undo2 className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  add/remove lands on every open dashboard within seconds. Taking someone off the CMS team only
+                  changes the team filter — their sales stay on the dashboard. CMS members with no data yet show as a
+                  zero row in the CMS filter.
+                </p>
+              </div>
+
+              <datalist id="member-name-options">
+                {[...new Set([...data.members.map((m) => m.name), ...cmsTeamList])].map((n) => (
+                  <option key={n} value={n} />
+                ))}
+              </datalist>
             </div>
           )}
         </CardHeader>

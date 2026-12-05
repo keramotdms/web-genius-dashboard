@@ -239,3 +239,34 @@ model MonthlySnapshot {
   syncedAt    DateTime @updatedAt
   createdAt   DateTime @default(now())
 }
+
+// Admin-managed per-member targets for the dashboard's current month. One
+// row per member (nameKey = normKey, so "Md. X" and "Md X" are one row).
+// A stored value OVERRIDES the sheet's CMS-table target for that member;
+// clearing the row falls back to the sheet. monthKey records the month the
+// value was set for (bookkeeping only — the value applies to whatever month
+// the dashboard currently covers). Seeded once from targets-seed-data.ts
+// (RosterMeta marker guards re-seeds, so admin edits are never overwritten).
+model MemberTarget {
+  id        String   @id @default(cuid())
+  name      String
+  nameKey   String   @unique
+  target    Float    @default(0)
+  monthKey  String   @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// The CMS Sales Team roster — admin-managed from the dashboard (Members tab
+// manage panel). Seeded ONCE from the built-in CMS_SALES_TEAM list (RosterMeta
+// marker "cms-team:seed"); after that the DB is the source of truth and the
+// built-in list is only the fallback when the database is unreachable.
+// Every add/remove reflects on the dashboard within seconds (fresh read on
+// each /api/data request, no cache layer).
+model CmsTeamMember {
+  id        String   @id @default(cuid())
+  name      String
+  nameKey   String   @unique
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+}

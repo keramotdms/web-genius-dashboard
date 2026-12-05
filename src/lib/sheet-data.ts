@@ -15,6 +15,8 @@ import type {
 import { classifySite } from "./site-taxonomy";
 import { filterRemovedRows } from "./cms-team";
 import { loadMemberListEdits, type MemberListEdits } from "./member-list";
+import { loadMemberTargets, type MemberTargetValue } from "./member-targets";
+import { loadCmsTeam } from "./cms-team-store";
 import { fetchQueryStats, type QuerySheetStats } from "./query-sheet";
 import {
   emptySplit,
@@ -653,11 +655,24 @@ const isQuerySrc = (s: string) => /query/i.test(s);
 const isBriefSrc = (s: string) => /brief|invitation/i.test(s);
 
 /**
- * Build the full dashboard payload from a parsed workbook and an orders list.
+ * Build the dashboard payload from a parsed workbook and an orders list.
  * Used both with the sheet's own orders and with database-backed orders, so
  * every KPI/member/funnel number always reflects the active order list.
+ *
+ * manualTargets — admin-set targets from the dashboard (MemberTarget table);
+ *   they override the sheet's CMS-table targets. With any override present,
+ *   the month target is the sum of the effective per-member targets.
+ * cmsTeam — the admin-managed CMS Sales Team roster (CmsTeamMember table);
+ *   carried to the client so the team filter and placeholder chips follow
+ *   the manager's live roster, not a hardcoded array.
  */
-function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: MemberListEdits): DashboardData {
+function computeDashboard(
+  p: ParsedWorkbook,
+  orders: SalesOrder[],
+  edits: MemberListEdits,
+  manualTargets: Map<string, MemberTargetValue> = new Map(),
+  cmsTeam: string[] = []
+): DashboardData {
   // Admin-managed member list (Individual Performance): removed members never
   // reach any KPI, member row or order list, and hand-added members are always
   // listed. This filter covers both the sheet view and the DB view, and
@@ -740,11 +755,41 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
 
   const dailyAvg = daily.length ? daily.reduce((s, x) => s + x.sales, 0) / daily.length : 0;
   const dailyAvgCms = daily.length ? daily.reduce((s, x) => s + x.cms, 0) / daily.length : 0;
+  // ── effective per-member targets ──
+  // The sheet's CMS-table targets are the base; the admin's dashboard-set
+  // targets (MemberTarget) override them per member. Resolution is exact key
+  // first, then a tolerant contains-match so a spelling drift ("Md." dropped,
+  // sheet spelling vs manager spelling) never splits a member in two rows.
+  const effectiveTargets = new Map<string, { name: string; target: number }>();
+  for (const [key, t] of p.memberTargets) {
+    if (edits.removedKeys.has(key)) continue; // removed member — no target row either
+    effectiveTargets.set(key, { name: key.replace(/\b\w/g, (ch) => ch.toUpperCase()), target: t.target });
+  }
+  for (const [mk, t] of manualTargets) {
+    if (edits.removedKeys.has(mk)) continue;
+    let hit = effectiveTargets.has(mk) ? mk : "";
+    if (!hit) {
+      hit =
+        [...effectiveTargets.keys()].find(
+          (k) => mk.length >= 6 && k.length >= 6 && (k.includes(mk) || mk.includes(k))
+        ) || "";
+    }
+    effectiveTargets.set(hit || mk, { name: t.name, target: t.target });
+  }
+
   // the month target is the CMS target — the CMS table's Total-row CMS Target
   // (the sum of the team's per-member CMS targets); the sheet's legacy
   // top-block MONTH TARGET cell is only a fallback for sheets without a CMS
-  // table.
-  const monthTarget = p.cmsMonthTarget || p.monthTarget || 0;
+  // table. When the manager has set dashboard targets, the sum of the
+  // effective per-member targets IS the month target (the sheet's Total row
+  // no longer knows the manager's numbers).
+  const manualTargetsApplied = manualTargets.size > 0;
+  const effectiveTargetSum = round1(
+    [...effectiveTargets.values()].reduce((s, t) => (t.target > 0 ? s + t.target : s), 0)
+  );
+  const monthTarget = manualTargetsApplied
+    ? effectiveTargetSum
+    : p.cmsMonthTarget || p.monthTarget || 0;
   // the month target is a CMS target — the headline tracks CMS achievement
   const achievementPct = monthTarget ? Math.round((cmsTotal / monthTarget) * 1000) / 10 : 0;
 
@@ -781,11 +826,10 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
     cmsBriefRevenue: round1(cmsBriefRevenue),
   };
 
-  // member performance: targets from dashboard table joined with orders by name
+  // member performance: targets from the dashboard table joined with orders by name
   const perf = new Map<string, MemberPerf>();
-  for (const [key, t] of p.memberTargets) {
-    if (edits.removedKeys.has(key)) continue; // removed member — no target row either
-    const name = key.replace(/\b\w/g, (ch) => ch.toUpperCase());
+  for (const [key, t] of effectiveTargets) {
+    const name = t.name;
     perf.set(key, {
       name,
       target: t.target,
@@ -811,7 +855,7 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
   for (const o of activeOrders) {
     let key = normName(o.employee);
     if (!perf.has(key)) {
-      const hit = [...p.memberTargets.keys()].find((tk) => fuzzyMatch(tk, key));
+      const hit = [...effectiveTargets.keys()].find((tk) => fuzzyMatch(tk, key));
       if (hit) key = hit;
     }
     const existing = perf.get(key);
@@ -1012,6 +1056,9 @@ function computeDashboard(p: ParsedWorkbook, orders: SalesOrder[], edits: Member
     daily,
     kpis,
     members,
+    // the admin-managed CMS Sales Team — the client's team filter, CMS chips
+    // and placeholder rows follow this live roster (fallback: built-in list)
+    cmsTeam,
     // normalized removed names — the Members UI keeps its static CMS
     // placeholder chips from re-listing them (names only, nothing sensitive)
     removedKeys: [...edits.removedKeys],
@@ -1043,10 +1090,23 @@ async function getParsed(force = false): Promise<ParsedWorkbook> {
   return parsedFetching;
 }
 
+/**
+ * Admin layers for the dashboard payload — manual targets + CMS team.
+ * Both loaders swallow their own DB errors (empty override / built-in team),
+ * so a database hiccup degrades to sheet behavior instead of breaking a load.
+ */
+async function loadAdminLayers(): Promise<{
+  manualTargets: Map<string, MemberTargetValue>;
+  cmsTeam: string[];
+}> {
+  const [manualTargets, cmsTeam] = await Promise.all([loadMemberTargets(), loadCmsTeam()]);
+  return { manualTargets, cmsTeam };
+}
+
 /** Dashboard assembled from the sheet's own orders (used as the baseline/seed). */
 export async function getDashboardData(force = false): Promise<DashboardData> {
-  const [p, edits] = await Promise.all([getParsed(force), loadMemberListEdits()]);
-  return computeDashboard(p, p.sheetOrders, edits);
+  const [p, edits, admin] = await Promise.all([getParsed(force), loadMemberListEdits(), loadAdminLayers()]);
+  return computeDashboard(p, p.sheetOrders, edits, admin.manualTargets, admin.cmsTeam);
 }
 
 /** Raw sheet orders — used by the "Sync from Sheet" import. */
@@ -1061,11 +1121,12 @@ export async function getDashboardDataForOrders(
   force = false,
   edits?: MemberListEdits
 ): Promise<DashboardData> {
-  const [p, resolvedEdits] = await Promise.all([
+  const [p, resolvedEdits, admin] = await Promise.all([
     getParsed(force),
     edits ? Promise.resolve(edits) : loadMemberListEdits(),
+    loadAdminLayers(),
   ]);
-  return computeDashboard(p, orders, resolvedEdits);
+  return computeDashboard(p, orders, resolvedEdits, admin.manualTargets, admin.cmsTeam);
 }
 
 /** Sheet-based dashboard, warm cache preferred (legacy helper used by AI routes). */

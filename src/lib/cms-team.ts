@@ -30,6 +30,13 @@ export const CMS_SALES_TEAM: string[] = [
   "Bodruzzaman Nasim",
   "Elio Costa",
   "Yusuf Ahmed",
+  // December 2026 additions (manager-provided). "H.M.F Al Nihal Thamid
+  // Noshin" is stored with the SALES SHEET's spelling "HMF Nihal Thahmid" —
+  // that is the live identity in the orders/query data, so target and orders
+  // merge into one member row instead of splitting in two.
+  "Moin Uddin",
+  "HMF Nihal Thahmid",
+  "Md. Niloy",
 ];
 
 /** Normalize a person name for comparison: lowercase, strip punctuation, collapse spaces. */

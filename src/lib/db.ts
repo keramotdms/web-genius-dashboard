@@ -4,6 +4,13 @@ import {
   WEBSITE_CATEGORIES,
   LEGACY_MAIN_TO_WEBSITE,
 } from './site-taxonomy'
+import { normKey, CMS_SALES_TEAM } from './cms-team'
+import {
+  TARGET_SEED_MARKER,
+  TARGET_SEED_VERSION,
+  TARGET_SEED_MONTH_KEY,
+  TARGET_SEED_ROWS,
+} from './targets-seed-data'
 
 /**
  * Resolve the Postgres connection string.
@@ -123,7 +130,11 @@ async function migrateLegacySiteCategories(): Promise<void> {
  * skip the block while the stored marker matches this string, so a forgotten
  * bump means new schema statements never run.
  */
-const BOOTSTRAP_VERSION = 'bootstrap-2026-12-03'
+const BOOTSTRAP_VERSION = 'bootstrap-2026-12-06'
+
+/** Marker + version for the one-time CMS Sales Team seed (see ensureSchema). */
+const CMS_TEAM_SEED_MARKER = 'cms-team:seed'
+const CMS_TEAM_SEED_VERSION = 'v2-2026-12-06'
 
 export function ensureSchema(): Promise<void> {
   if (!globalForPrisma.schemaReady) {
@@ -276,6 +287,26 @@ export function ensureSchema(): Promise<void> {
         "nameKey" TEXT NOT NULL UNIQUE,
         "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
       )`)
+      // Admin-managed per-member targets (Members tab). A stored value beats
+      // the sheet's CMS-table target; clearing the row falls back to the sheet.
+      await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "MemberTarget" (
+        "id" TEXT PRIMARY KEY,
+        "name" TEXT NOT NULL,
+        "nameKey" TEXT NOT NULL UNIQUE,
+        "target" DOUBLE PRECISION NOT NULL DEFAULT 0,
+        "monthKey" TEXT NOT NULL DEFAULT '',
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`)
+      // The CMS Sales Team roster — DB-backed so the manager can add/remove
+      // members from the dashboard and everyone sees it within seconds.
+      await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "CmsTeamMember" (
+        "id" TEXT PRIMARY KEY,
+        "name" TEXT NOT NULL,
+        "nameKey" TEXT NOT NULL UNIQUE,
+        "sortOrder" INTEGER NOT NULL DEFAULT 0,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`)
       // The two members the manager removed before this table existed become
       // seeded rows, so they show up in the admin manage list and can be
       // restored from there if the decision ever changes.
@@ -301,6 +332,8 @@ export function ensureSchema(): Promise<void> {
         "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
       )`)
       await migrateLegacySiteCategories()
+      await seedCmsTeamOnce()
+      await seedMemberTargetsOnce()
       // remember the done-state so every future instance cold-boot verifies
       // the schema with the single marker query above instead of re-running
       // the whole DDL block
@@ -316,4 +349,58 @@ export function ensureSchema(): Promise<void> {
     })
   }
   return globalForPrisma.schemaReady
+}
+
+/**
+ * Seed the CMS Sales Team roster from the built-in list — ONCE, ever.
+ * skipDuplicates keeps rows the admin already renamed/edited; because the
+ * marker is written on completion a member the admin REMOVED from the team
+ * never gets silently re-added by a later bootstrap.
+ */
+async function seedCmsTeamOnce(): Promise<void> {
+  const rows = await db.$queryRawUnsafe<Array<{ value: string }>>(
+    `SELECT "value" FROM "RosterMeta" WHERE "key" = $1`,
+    CMS_TEAM_SEED_MARKER,
+  )
+  if (rows?.[0]?.value === CMS_TEAM_SEED_VERSION) return
+  const existing = await db.cmsTeamMember.count()
+  if (existing === 0) {
+    await db.cmsTeamMember.createMany({
+      data: CMS_SALES_TEAM.map((name, i) => ({ name, nameKey: normKey(name), sortOrder: i })),
+      skipDuplicates: true,
+    })
+  }
+  await db.$executeRawUnsafe(
+    `INSERT INTO "RosterMeta" ("key", "value") VALUES ($1, $2)
+     ON CONFLICT ("key") DO UPDATE SET "value" = $2`,
+    CMS_TEAM_SEED_MARKER,
+    CMS_TEAM_SEED_VERSION,
+  )
+}
+
+/**
+ * Seed the manager-provided December 2026 targets — ONCE, ever (marker
+ * guarded, so admin edits/deletions from the dashboard always stick).
+ */
+async function seedMemberTargetsOnce(): Promise<void> {
+  const rows = await db.$queryRawUnsafe<Array<{ value: string }>>(
+    `SELECT "value" FROM "RosterMeta" WHERE "key" = $1`,
+    TARGET_SEED_MARKER,
+  )
+  if (rows?.[0]?.value === TARGET_SEED_VERSION) return
+  await db.memberTarget.createMany({
+    data: TARGET_SEED_ROWS.map((r) => ({
+      name: r.name,
+      nameKey: normKey(r.name),
+      target: r.target,
+      monthKey: TARGET_SEED_MONTH_KEY,
+    })),
+    skipDuplicates: true,
+  })
+  await db.$executeRawUnsafe(
+    `INSERT INTO "RosterMeta" ("key", "value") VALUES ($1, $2)
+     ON CONFLICT ("key") DO UPDATE SET "value" = $2`,
+    TARGET_SEED_MARKER,
+    TARGET_SEED_VERSION,
+  )
 }

@@ -227,6 +227,10 @@ export interface DashboardData {
   daily: DailyPoint[];
   kpis: Kpis;
   members: MemberPerf[];
+  /** the admin-managed CMS Sales Team (CmsTeamMember table) — the client's
+   *  team filter, CMS chips and placeholder rows follow this live roster;
+   *  clients fall back to the built-in list when missing */
+  cmsTeam?: string[];
   /** normalized names the manager removed — the UI keeps static placeholder
       chips (CMS roster) from re-listing them; names only, nothing sensitive */
   removedKeys?: string[];
