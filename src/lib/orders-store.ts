@@ -1,4 +1,5 @@
 import { db, ensureSchema } from "./db";
+import { after } from "next/server";
 import {
   computeDashboard,
   getDashboardData,
@@ -237,12 +238,17 @@ export async function loadDashboardData(force = false): Promise<DashboardData> {
 
   const data = computeDashboard(p, orders, edits, manualTargets, cmsTeam);
   // history: keep the app database's monthly snapshots in step with what the
-  // dashboard is showing (unchanged months are skipped via a content signature)
-  await captureSnapshots(orders, {
-    monthKey: data.monthKey,
-    monthLabel: data.monthLabel,
-    targets: targetsFromMembers(data.members),
-  });
+  // dashboard is showing (unchanged months are skipped via a content
+  // signature). Runs AFTER the response via Next's after() — snapshots only
+  // feed /api/history, never this payload, so the round trip must not sit on
+  // the critical path. Signature-guarded and idempotent, safe to overlap.
+  after(() =>
+    captureSnapshots(orders, {
+      monthKey: data.monthKey,
+      monthLabel: data.monthLabel,
+      targets: targetsFromMembers(data.members),
+    })
+  );
   return { ...data, source: DB_SOURCE };
 }
 
