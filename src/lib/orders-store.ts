@@ -90,19 +90,21 @@ function toSalesOrder(r: {
   };
 }
 
-export async function getDbOrders(): Promise<SalesOrder[]> {
+export async function getDbOrders(edits?: MemberListEdits): Promise<SalesOrder[]> {
   await ensureSchema();
-  const [rows, edits] = await Promise.all([
+  const [rows, resolvedEdits] = await Promise.all([
     db.order.findMany({
       orderBy: [{ date: "desc" }, { createdAt: "desc" }],
     }),
-    loadMemberListEdits(),
+    // callers that already hold the member edits pass them in — one less
+    // round trip (this used to refetch the same table 2-3x per request)
+    edits ? Promise.resolve(edits) : loadMemberListEdits(),
   ]);
   // removed members never surface — not in the Orders tab, not in the
   // dashboard payload, not in the auto-sync signature comparison.
   return filterRemovedRows(
     rows.map(toSalesOrder),
-    edits.removedKeys
+    resolvedEdits.removedKeys
   );
 }
 
@@ -165,11 +167,17 @@ function buildSeedRow(o: SalesOrder, id: string) {
  * while rows added from the dashboard UI (origin = "ui") are always kept.
  */
 export async function loadDashboardData(force = false): Promise<DashboardData> {
-  // each of these is fetched exactly ONCE per request and threaded through —
-  // the old flow refetched member edits 3x and admin layers 2x (a dozen DB
-  // round trips on Neon) and ran the full dashboard compute twice
-  const edits = await loadMemberListEdits();
-  let orders = await getDbOrdersSafe();
+  // Parallel first wave: parsed workbook (+ admin layers), member edits and
+  // the database orders — none of them needs another's result. On hosted
+  // Postgres every sequential round trip costs a few hundred ms, and the old
+  // strictly-serial chain (edits → sheet dashboard → orders → dashboard
+  // compute again) paid its round-trip count three times over.
+  const [{ p, manualTargets, cmsTeam }, edits, orders0] = await Promise.all([
+    getParsedWithAdminLayers(force),
+    loadMemberListEdits(),
+    getDbOrdersSafe(),
+  ]);
+  let orders = orders0;
   if (orders.length === 0) {
     // "no orders" is ambiguous: an empty table (first run → seed) or a failed
     // read (transient DB error → must NOT seed, the rows may still be there).
@@ -194,7 +202,7 @@ export async function loadDashboardData(force = false): Promise<DashboardData> {
       try {
         await db.order.createMany({ data: sheetSeedRows(sheetData.orders) });
         console.log(`[orders-store] seeded ${sheetData.orders.length} orders from the sheet`);
-        orders = await getDbOrders();
+        orders = await getDbOrders(edits);
       } catch (e) {
         console.error("[orders-store] seeding failed, falling back to sheet orders:", e);
         return sheetData;
@@ -206,7 +214,6 @@ export async function loadDashboardData(force = false): Promise<DashboardData> {
 
   // AUTO-SYNC: if the live sheet differs from the sheet-origin rows stored in
   // the database, refresh them automatically so the dashboard never goes stale.
-  const { p, manualTargets, cmsTeam } = await getParsedWithAdminLayers(force);
   if (p.source === "Google Sheets (live)" && p.sheetOrders.length > 0) {
     const sheetOrders = filterRemovedRows(p.sheetOrders, edits.removedKeys);
     const dbSheetRows = orders.filter((o) => o.origin !== "ui");
@@ -218,7 +225,7 @@ export async function loadDashboardData(force = false): Promise<DashboardData> {
       try {
         await db.order.deleteMany({ where: { origin: { not: "ui" } } });
         await db.order.createMany({ data: sheetSeedRows(sheetOrders) });
-        orders = await getDbOrders();
+        orders = await getDbOrders(edits);
         console.log(
           `[orders-store] auto-synced ${sheetOrders.length} orders from the sheet (ui rows kept: ${orders.length - sheetOrders.length})`
         );
@@ -239,9 +246,9 @@ export async function loadDashboardData(force = false): Promise<DashboardData> {
   return { ...data, source: DB_SOURCE };
 }
 
-async function getDbOrdersSafe(): Promise<SalesOrder[]> {
+async function getDbOrdersSafe(edits?: MemberListEdits): Promise<SalesOrder[]> {
   try {
-    return await getDbOrders();
+    return await getDbOrders(edits);
   } catch (e) {
     console.error("[orders-store] database read failed, using sheet orders:", e);
     return [];
