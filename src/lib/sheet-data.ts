@@ -1073,9 +1073,12 @@ export function computeDashboard(
 }
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
+/** serve a stale DB copy (and refresh in the background) up to this age */
+const STALE_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 
 let parsedCache: { p: ParsedWorkbook; at: number } | null = null;
 let parsedFetching: Promise<ParsedWorkbook> | null = null;
+let bgRefreshing = false;
 
 /* ---------------- DB-backed parsed-workbook cache ----------------
  * On serverless every COLD instance used to re-download the ~5.5 MB workbook
@@ -1144,7 +1147,18 @@ function parsedFromCacheJson(raw: string): ParsedWorkbook | null {
   }
 }
 
-async function readSheetCache(): Promise<ParsedWorkbook | null> {
+/**
+ * Read the DB copy of the parsed workbook.
+ *   age < TTL (5 min)            → fresh: serve it as-is
+ *   TTL ≤ age < STALE_MAX_AGE    → stale: still serve it (instantly!), the
+ *                                  caller kicks off a background refresh
+ *   older / missing / bad schema → null: caller downloads live
+ * Serving a stale copy is safe: orders — the only volatile data — always
+ * come from the database, never from this workbook. The sheet-derived parts
+ * (targets, quotations, references, instructions) only lag on the FIRST
+ * request after a quiet period, and "Sync now" always bypasses the cache.
+ */
+async function readSheetCache(): Promise<{ p: ParsedWorkbook; stale: boolean } | null> {
   try {
     await ensureSchema();
     const rows = await db.$queryRawUnsafe<Array<{ value: string }>>(
@@ -1154,8 +1168,10 @@ async function readSheetCache(): Promise<ParsedWorkbook | null> {
     const raw = rows?.[0]?.value;
     if (!raw) return null;
     const j = JSON.parse(raw) as { schema?: number; at?: number };
-    if (j.schema !== SHEET_CACHE_SCHEMA || !j.at || Date.now() - j.at >= CACHE_TTL_MS) return null;
-    return parsedFromCacheJson(raw);
+    const age = j.at ? Date.now() - j.at : Number.MAX_SAFE_INTEGER;
+    if (j.schema !== SHEET_CACHE_SCHEMA || age >= STALE_MAX_AGE_MS) return null;
+    const p = parsedFromCacheJson(raw);
+    return p ? { p, stale: age >= CACHE_TTL_MS } : null;
   } catch {
     return null; // DB hiccup / table missing — fall through to the live fetch
   }
@@ -1177,17 +1193,40 @@ async function writeSheetCache(p: ParsedWorkbook): Promise<void> {
   }
 }
 
+/**
+ * Live download + parse, then mirror into the DB copy — runs in the
+ * background while a stale copy is being served. Deduped per instance; a
+ * failure keeps the stale copy serving (the next request retries).
+ */
+async function refreshSheetCacheInBackground(): Promise<void> {
+  if (bgRefreshing) return;
+  bgRefreshing = true;
+  try {
+    const p = await fetchAndParse();
+    parsedCache = { p, at: Date.now() };
+    await writeSheetCache(p);
+  } catch {
+    /* keep serving the stale copy */
+  } finally {
+    bgRefreshing = false;
+  }
+}
+
 async function getParsed(force = false): Promise<ParsedWorkbook> {
   if (!force && parsedCache && Date.now() - parsedCache.at < CACHE_TTL_MS) return parsedCache.p;
   if (parsedFetching) return parsedFetching;
   parsedFetching = (async () => {
-    // cold instance fast path: restore the parsed workbook from the DB copy
-    // (one tiny query) instead of re-downloading the whole workbook export
+    // cold-instance fast path: restore the parsed workbook from the DB copy
+    // (one tiny query) instead of re-downloading the whole export. Within the
+    // 5-min TTL it is served as-is; up to 6 h old it is served stale while a
+    // live refresh runs in the background — the morning first load no longer
+    // pays the multi-second workbook download.
     if (!force) {
       const cached = await readSheetCache();
       if (cached) {
-        parsedCache = { p: cached, at: Date.now() };
-        return cached;
+        parsedCache = { p: cached.p, at: Date.now() };
+        if (cached.stale) void refreshSheetCacheInBackground();
+        return cached.p;
       }
     }
     const p = await fetchAndParse();
