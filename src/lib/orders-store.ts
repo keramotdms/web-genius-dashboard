@@ -1,5 +1,9 @@
 import { db, ensureSchema } from "./db";
-import { getDashboardData, getDashboardDataForOrders } from "./sheet-data";
+import {
+  computeDashboard,
+  getDashboardData,
+  getParsedWithAdminLayers,
+} from "./sheet-data";
 import { filterRemovedRows } from "./cms-team";
 import { loadMemberListEdits, type MemberListEdits } from "./member-list";
 import { captureSnapshots, targetsFromMembers } from "./monthly-store";
@@ -161,8 +165,10 @@ function buildSeedRow(o: SalesOrder, id: string) {
  * while rows added from the dashboard UI (origin = "ui") are always kept.
  */
 export async function loadDashboardData(force = false): Promise<DashboardData> {
+  // each of these is fetched exactly ONCE per request and threaded through —
+  // the old flow refetched member edits 3x and admin layers 2x (a dozen DB
+  // round trips on Neon) and ran the full dashboard compute twice
   const edits = await loadMemberListEdits();
-  const sheetData = await getDashboardData(force);
   let orders = await getDbOrdersSafe();
   if (orders.length === 0) {
     // "no orders" is ambiguous: an empty table (first run → seed) or a failed
@@ -170,15 +176,16 @@ export async function loadDashboardData(force = false): Promise<DashboardData> {
     const rowCount = await getDbCountSafe();
     if (rowCount === null) {
       console.warn("[orders-store] database unreadable — serving sheet view without seeding");
-      return sheetData;
+      return getDashboardData(force);
     }
     if (rowCount > 0) {
       console.warn("[orders-store] database read failed but rows exist — serving sheet view");
-      return sheetData;
+      return getDashboardData(force);
     }
     // First run: seed the database from the sheet. Only trust a live sheet
     // fetch — the offline snapshot could be stale and would lock old data in
     // as the database source of truth.
+    const sheetData = await getDashboardData(force);
     if (sheetData.source !== "Google Sheets (live)") {
       console.warn("[orders-store] sheet fetch not live, skipping DB seed — serving sheet view");
       return sheetData;
@@ -193,24 +200,27 @@ export async function loadDashboardData(force = false): Promise<DashboardData> {
         return sheetData;
       }
     }
+    if (orders.length === 0) return sheetData; // nothing to serve — keep sheet view
+    // fall through: the freshly seeded DB rows are now the source of truth
   }
-  if (orders.length === 0) return sheetData; // nothing to serve — keep sheet view
 
   // AUTO-SYNC: if the live sheet differs from the sheet-origin rows stored in
   // the database, refresh them automatically so the dashboard never goes stale.
-  if (sheetData.source === "Google Sheets (live)" && sheetData.orders.length > 0) {
+  const { p, manualTargets, cmsTeam } = await getParsedWithAdminLayers(force);
+  if (p.source === "Google Sheets (live)" && p.sheetOrders.length > 0) {
+    const sheetOrders = filterRemovedRows(p.sheetOrders, edits.removedKeys);
     const dbSheetRows = orders.filter((o) => o.origin !== "ui");
-    if (ordersSignature(dbSheetRows) !== ordersSignature(sheetData.orders)) {
+    if (ordersSignature(dbSheetRows) !== ordersSignature(sheetOrders)) {
       // month-flip protection: before the sheet rows are replaced, freeze the
       // month currently in the database into its own snapshot — this is the
       // only moment that month's final state still exists
       await captureSnapshots(dbSheetRows);
       try {
         await db.order.deleteMany({ where: { origin: { not: "ui" } } });
-        await db.order.createMany({ data: sheetSeedRows(sheetData.orders) });
+        await db.order.createMany({ data: sheetSeedRows(sheetOrders) });
         orders = await getDbOrders();
         console.log(
-          `[orders-store] auto-synced ${sheetData.orders.length} orders from the sheet (ui rows kept: ${orders.length - sheetData.orders.length})`
+          `[orders-store] auto-synced ${sheetOrders.length} orders from the sheet (ui rows kept: ${orders.length - sheetOrders.length})`
         );
       } catch (e) {
         console.error("[orders-store] auto-sync failed, serving existing database rows:", e);
@@ -218,7 +228,7 @@ export async function loadDashboardData(force = false): Promise<DashboardData> {
     }
   }
 
-  const data = await getDashboardDataForOrders(orders, false, edits);
+  const data = computeDashboard(p, orders, edits, manualTargets, cmsTeam);
   // history: keep the app database's monthly snapshots in step with what the
   // dashboard is showing (unchanged months are skipped via a content signature)
   await captureSnapshots(orders, {

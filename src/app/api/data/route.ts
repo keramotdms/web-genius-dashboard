@@ -18,10 +18,12 @@ export async function GET(req: NextRequest) {
     // cached object, it always builds a fresh array.
     // Admin-managed quotations and instruction sheets merge the same way:
     // dashboard-added rows are appended, deleted sheet items stay tombstoned.
-    const [references, quotes, instructions] = await Promise.all([
+    // isAdmin rides the same parallel batch — no extra serial round trip.
+    const [references, quotes, instructions, adminFlag] = await Promise.all([
       getMergedReferences(data.references),
       getMergedQuotes(data.quotes),
       getMergedInstructions(data.instructions),
+      isAdmin(),
     ]);
     const merged = {
       ...data,
@@ -30,7 +32,7 @@ export async function GET(req: NextRequest) {
       instructions,
       // server-computed admin state — drives the manage-members controls on
       // the Individual Performance section (roster does the same via /api/roster)
-      isAdmin: await isAdmin(),
+      isAdmin: adminFlag,
     };
     return NextResponse.json({
       ok: true,

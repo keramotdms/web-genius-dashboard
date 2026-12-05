@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { db, ensureSchema } from "./db";
 import type {
   DashboardData,
   DailyPoint,
@@ -666,7 +667,7 @@ const isBriefSrc = (s: string) => /brief|invitation/i.test(s);
  *   carried to the client so the team filter and placeholder chips follow
  *   the manager's live roster, not a hardcoded array.
  */
-function computeDashboard(
+export function computeDashboard(
   p: ParsedWorkbook,
   orders: SalesOrder[],
   edits: MemberListEdits,
@@ -1076,14 +1077,125 @@ const CACHE_TTL_MS = 5 * 60 * 1000;
 let parsedCache: { p: ParsedWorkbook; at: number } | null = null;
 let parsedFetching: Promise<ParsedWorkbook> | null = null;
 
+/* ---------------- DB-backed parsed-workbook cache ----------------
+ * On serverless every COLD instance used to re-download the ~5.5 MB workbook
+ * export and re-parse it (multi-second, hard-capped at 25s) before it could
+ * answer /api/data — that was the single biggest cold-start cost. The parsed
+ * workbook is now mirrored into RosterMeta as one JSON row, so a cold
+ * instance restores it with a SINGLE tiny query instead of the download.
+ *
+ * Freshness rules are unchanged: the in-memory cache and this DB copy share
+ * the same 5-minute TTL, and "Sync now" (force) always downloads live and
+ * then refreshes the copy. Any failure here degrades to the old live fetch.
+ */
+
+const SHEET_CACHE_KEY = "sheet-cache:parsed";
+/** bump when ParsedWorkbook's shape changes so stale rows are ignored */
+const SHEET_CACHE_SCHEMA = 1;
+/** don't store absurd blobs (paranoia cap, ~8 MB) */
+const SHEET_CACHE_MAX_BYTES = 8 * 1024 * 1024;
+
+type CachedWorkbook = Omit<ParsedWorkbook, "memberTargets" | "dailyTargets" | "queryStats"> & {
+  memberTargets: [string, { target: number; queries: number; converted: number }][];
+  dailyTargets: [string, number][];
+  queryStats: Omit<QuerySheetStats, "members" | "byDate"> & {
+    members: [string, { name: string; queries: number; converted: number }][];
+    byDate: [string, { queries: number; sold: number }][];
+  };
+};
+
+function parsedToCacheJson(p: ParsedWorkbook): string | null {
+  try {
+    const body: CachedWorkbook = {
+      ...p,
+      memberTargets: [...p.memberTargets],
+      dailyTargets: [...p.dailyTargets],
+      queryStats: {
+        ...p.queryStats,
+        members: [...p.queryStats.members],
+        byDate: [...p.queryStats.byDate],
+      },
+    };
+    const json = JSON.stringify({ schema: SHEET_CACHE_SCHEMA, at: Date.now(), body });
+    if (json.length > SHEET_CACHE_MAX_BYTES) return null;
+    return json;
+  } catch {
+    return null;
+  }
+}
+
+function parsedFromCacheJson(raw: string): ParsedWorkbook | null {
+  try {
+    const j = JSON.parse(raw) as { schema?: number; at?: number; body?: CachedWorkbook };
+    if (j.schema !== SHEET_CACHE_SCHEMA || !j.body) return null;
+    const b = j.body;
+    return {
+      ...b,
+      memberTargets: new Map(b.memberTargets),
+      dailyTargets: new Map(b.dailyTargets),
+      queryStats: {
+        ...b.queryStats,
+        members: new Map(b.queryStats.members),
+        byDate: new Map(b.queryStats.byDate),
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function readSheetCache(): Promise<ParsedWorkbook | null> {
+  try {
+    await ensureSchema();
+    const rows = await db.$queryRawUnsafe<Array<{ value: string }>>(
+      `SELECT "value" FROM "RosterMeta" WHERE "key" = $1`,
+      SHEET_CACHE_KEY,
+    );
+    const raw = rows?.[0]?.value;
+    if (!raw) return null;
+    const j = JSON.parse(raw) as { schema?: number; at?: number };
+    if (j.schema !== SHEET_CACHE_SCHEMA || !j.at || Date.now() - j.at >= CACHE_TTL_MS) return null;
+    return parsedFromCacheJson(raw);
+  } catch {
+    return null; // DB hiccup / table missing — fall through to the live fetch
+  }
+}
+
+async function writeSheetCache(p: ParsedWorkbook): Promise<void> {
+  try {
+    const json = parsedToCacheJson(p);
+    if (!json) return;
+    await ensureSchema();
+    await db.$executeRawUnsafe(
+      `INSERT INTO "RosterMeta" ("key", "value") VALUES ($1, $2)
+       ON CONFLICT ("key") DO UPDATE SET "value" = $2`,
+      SHEET_CACHE_KEY,
+      json,
+    );
+  } catch (e) {
+    console.warn("[sheet-cache] store failed (dashboard still served):", (e as Error).message);
+  }
+}
+
 async function getParsed(force = false): Promise<ParsedWorkbook> {
   if (!force && parsedCache && Date.now() - parsedCache.at < CACHE_TTL_MS) return parsedCache.p;
   if (parsedFetching) return parsedFetching;
-  parsedFetching = fetchAndParse()
-    .then((p) => {
-      parsedCache = { p, at: Date.now() };
-      return p;
-    })
+  parsedFetching = (async () => {
+    // cold instance fast path: restore the parsed workbook from the DB copy
+    // (one tiny query) instead of re-downloading the whole workbook export
+    if (!force) {
+      const cached = await readSheetCache();
+      if (cached) {
+        parsedCache = { p: cached, at: Date.now() };
+        return cached;
+      }
+    }
+    const p = await fetchAndParse();
+    parsedCache = { p, at: Date.now() };
+    // best-effort mirror for the next cold instance — never blocks the response
+    void writeSheetCache(p);
+    return p;
+  })()
     .finally(() => {
       parsedFetching = null;
     });
@@ -1101,6 +1213,20 @@ async function loadAdminLayers(): Promise<{
 }> {
   const [manualTargets, cmsTeam] = await Promise.all([loadMemberTargets(), loadCmsTeam()]);
   return { manualTargets, cmsTeam };
+}
+
+/**
+ * Parsed workbook + admin layers in one shot — every caller of
+ * getDashboardData/getDashboardDataForOrders shares these so the same DB
+ * queries are never repeated inside a single request.
+ */
+export async function getParsedWithAdminLayers(force = false): Promise<{
+  p: ParsedWorkbook;
+  manualTargets: Map<string, MemberTargetValue>;
+  cmsTeam: string[];
+}> {
+  const [p, admin] = await Promise.all([getParsed(force), loadAdminLayers()]);
+  return { p, manualTargets: admin.manualTargets, cmsTeam: admin.cmsTeam };
 }
 
 /** Dashboard assembled from the sheet's own orders (used as the baseline/seed). */

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import type { DashboardData } from "@/lib/types";
 import { useAdmin } from "@/hooks/use-admin";
 import { Badge } from "@/components/ui/badge";
@@ -20,15 +21,29 @@ import {
   Users,
 } from "lucide-react";
 import Overview from "@/components/dashboard/overview";
-import Members from "@/components/dashboard/members";
-import Roster from "@/components/dashboard/roster";
-import Quotes from "@/components/dashboard/quotes";
-import References from "@/components/dashboard/references";
-import Instructions from "@/components/dashboard/instructions";
-import OrdersManager from "@/components/dashboard/orders-manager";
 import AdminAccess from "@/components/dashboard/admin-access";
-import AdminCms from "@/components/dashboard/admin-cms";
 import { ThemeToggle } from "@/components/theme-toggle";
+
+/*
+ * Non-default tabs are code-split: the first paint only carries the Overview
+ * (plus the shell), so a 1.38 MB first-load JS drops to roughly half and the
+ * dashboard becomes interactive sooner. Each chunk is fetched once, on the
+ * first visit to its tab — a short skeleton covers the fetch.
+ */
+const TabLoading = () => (
+  <div className="space-y-4" role="status" aria-label="Loading section">
+    <Skeleton className="h-72 rounded-xl" />
+    <Skeleton className="h-48 rounded-xl" />
+  </div>
+);
+
+const Members = dynamic(() => import("@/components/dashboard/members"), { loading: TabLoading });
+const Roster = dynamic(() => import("@/components/dashboard/roster"), { loading: TabLoading });
+const Quotes = dynamic(() => import("@/components/dashboard/quotes"), { loading: TabLoading });
+const References = dynamic(() => import("@/components/dashboard/references"), { loading: TabLoading });
+const Instructions = dynamic(() => import("@/components/dashboard/instructions"), { loading: TabLoading });
+const OrdersManager = dynamic(() => import("@/components/dashboard/orders-manager"), { loading: TabLoading });
+const AdminCms = dynamic(() => import("@/components/dashboard/admin-cms"), { loading: TabLoading });
 
 interface ApiResp {
   ok: boolean;
