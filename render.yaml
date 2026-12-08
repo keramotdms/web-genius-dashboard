@@ -1,0 +1,44 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# render.yaml — Render.com Blueprint for the Web Genius Dashboard
+#
+# With this file in the repo root, deploying is nearly one-click:
+#   Render Dashboard → New + → Blueprint → pick keramotdms/web-genius-dashboard
+#   → Render reads this file → paste DATABASE_URL (Neon) + GEMINI_API_KEY
+#   → Apply → done. Every push to main auto-deploys.
+#
+# The database stays on Neon (external) — nothing to migrate, the same data
+# the Vercel deployment used keeps working. Never commit the secrets: the
+# `sync: false` entries are prompted in the Render dashboard at create time
+# and stored encrypted there.
+# ─────────────────────────────────────────────────────────────────────────────
+version: 1
+
+services:
+  - type: web
+    name: web-genius-dashboard
+    runtime: node
+    plan: free # free = sleeps after 15min idle + 512MB build memory; Starter ($7/mo) = always-on (see docs/RENDER-DEPLOY.md)
+    branch: main
+    autoDeploy: true
+    healthCheckPath: /api/health
+    # `next build` produces output:standalone (next.config.ts); a standalone
+    # server starts faster and uses less RAM than `next start`. Next does not
+    # copy static assets into the standalone bundle itself, so we do it here.
+    buildCommand: (npm ci --no-audit --no-fund || npm install --no-audit --no-fund) && npx prisma generate && npm run build && mkdir -p .next/standalone/public .next/standalone/.next/static && cp -r public/. .next/standalone/public/ && cp -r .next/static/. .next/standalone/.next/static/
+    startCommand: node .next/standalone/server.js
+    envVars:
+      # ——— REQUIRED: paste your Neon connection string (same value Vercel had) ———
+      - key: DATABASE_URL
+        sync: false
+      # ——— optional: AI features (copy from Vercel env vars) ———
+      - key: GEMINI_API_KEY
+        sync: false
+      # ——— fixed server settings ———
+      - key: NODE_VERSION
+        value: 22.17.0 # Next 16 needs Node >= 20.9; 22 LTS is safe
+      - key: NEXT_TELEMETRY_DISABLED
+        value: "1"
+      - key: HOSTNAME
+        value: 0.0.0.0 # standalone server must bind all interfaces on Render
+      - key: GEMINI_MODEL
+        value: gemini-3.8-flash # same default gemini.ts already uses
